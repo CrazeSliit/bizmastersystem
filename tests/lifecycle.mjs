@@ -79,7 +79,8 @@ export async function lifecycle(db){
  await move(await payment(nextInvoice.id,"2200"),"posted");
  await move(waiting,"renewed");
  assert.equal(await db.contractPeriod.count(),2);
- const commission=await approve(await save("commissions",{sourceId:settled.id,rate:"5",policy:"Test only"}));
+ await move(await save("policies",{type:"commission",rate:"5",start:today.toString(),due}),"published");
+ const commission=await approve(await save("commissions",{sourceId:settled.id}));
  assert.equal(commission.amount.toString(),"100");
  const batch=await approve(await save("payouts",{commission:commission.id,start:today.toString(),due}));
  await move(batch,"paid",{evidence:"Test only"});

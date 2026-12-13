@@ -2,7 +2,8 @@ import Link from "next/link";
 import {notFound,redirect} from "next/navigation";
 import {Temporal} from "@js-temporal/polyfill";
 import {getDb} from "@/lib/db";
-import {can,type Member} from "@/lib/access";
+import {can,orgAccess,type Member} from "@/lib/access";
+import {ImportCustomers} from "./import";
 import {modules,recordPath,editable,requiredReason} from "@/lib/modules";
 import {scope,visible,localTime,type Values} from "@/lib/records";
 import type {WorkRecord, Prisma} from "@/lib/generated/prisma/client";
@@ -23,9 +24,14 @@ async function Editor({member,kind,params,row}:{row?:WorkRecord}&View){
  if(!can(member,kind+(row?".update":".create")))redirect("/403");
  const mod=modules[kind];
  if(mod.manual===false||row&&!editable(kind,row.status))notFound();
- const values=(row?.fields??{}) as Values;
+ const values={...(row?.fields??{})} as Values;
+ const templateType=({projects:"project checklist",quotes:"quote terms",invoices:"invoice terms"} as Values)[kind];
+ const templates=!row&&templateType?await getDb().workRecord.findMany({where:{organizationId:member.organizationId,kind:"templates",status:"published",fields:{path:["type"],equals:templateType}},take:50}):[];
+ const template=templates.find(t=>t.id===params.template);
+ if(template)values[kind==="projects"?"tasks":"terms"]=(template.fields as Values).body;
  return <><Heading title={(row?"Edit ":"New ")+mod.singular}/><Card><Form action="save" back={recordPath(kind,row?.id)} id={row?.id} version={row?.version}>
  <input type="hidden" name="kind" value={kind}/>
+ {templates.length>0&&<div className="row">Start from a template {templates.map(t=><Link key={t.id} href={"?template="+t.id+(params.source?"&source="+encodeURIComponent(params.source):"")}>{t.title}</Link>)}</div>}
  <div className="grid2"><Field name="title" label={kind==="customers"?"Display name":kind==="prospects"?"Person or company":kind==="leads"?"Opportunity":"Title"} value={row?.title} required/>
  {!row&&mod.sources&&<Choices member={member} kinds={mod.sources} value={params.source} title={mod.sources.length===1?label(modules[mod.sources[0]].singular):"Related record"}/>}
  {mod.fields.map(f=><Field key={f.name} {...f} options={f.options?.map(v=>[v,label(v)])} value={values[f.name]??f.options?.[0]}/>)}
@@ -89,8 +95,10 @@ async function List({member,kind,params,mode}:View&{mode?:string}){
  const [total,rows,groups]=await Promise.all([db.workRecord.count({where}),db.workRecord.findMany({where,include:{owner:{select:{displayName:true}}},take:pageSize(params),skip:skip(params),orderBy:[sort,{id:"asc"}]}),db.workRecord.groupBy({by:["status"],where,_count:true,_sum:{amount:true}})]);
  const other=({leads:"sales/pipeline",projects:"projects/board",followups:"followups/calendar",renewals:"renewals/calendar"} as Values)[kind];
  return <><Heading title={board?kind==="leads"?"Sales pipeline":"Project board":calendar?mod.label+" calendar":mod.label} create={can(member,kind+".create")&&mod.manual!==false?[recordPath(kind,"new"),"New "+mod.singular]:undefined}>
+ {kind==="customers"&&orgAccess(member,"customers.create")&&<Link href="/customers/import" className="secondary">Import CSV</Link>}
  {other&&<Link href={mode?recordPath(kind):"/"+other} className="secondary">{mode?"List":label(other.split("/").at(-1)!)}</Link>}
  </Heading>
+ {kind==="customers"&&params.imported&&<p className="notice">Imported {params.imported} customers. Skipped {params.skipped} duplicates.</p>}
  <Card><Filter params={params}>
  <select name="status" aria-label="Status" defaultValue={params.status}><option value="">All statuses</option>{statuses.map(s=><option value={s} key={s}>{label(s)}</option>)}</select>
  <select name="sort" aria-label="Sort" defaultValue={params.sort}><option value="">Newest</option><option value="title">Name</option></select>
@@ -110,6 +118,7 @@ export async function Records({member,slug,params}:{member:Member;slug:string[];
  if(!can(member,kind+".view"))redirect("/403");
  const [item,operation,extra]=path==="sales/pipeline"?["pipeline"]:slug.slice(modules[kind].path.split("/").length);
  const view={kind,member,params};
+ if(kind==="customers"&&item==="import"&&orgAccess(member,"customers.create"))return <><Heading title="Import customers"/><Card><ImportCustomers/></Card></>;
  if(extra)notFound();
  if(!item||["board","pipeline","calendar"].includes(item))return <List {...view} mode={item}/>;
  if(item==="new")return <Editor {...view}/>;

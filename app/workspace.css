@@ -117,3 +117,9 @@ details[open]>summary{margin-bottom:14px}
 .line>label:first-child{flex:2;min-width:180px}
 .workspace.dark input,.workspace.dark select,.workspace.dark textarea{border-color:var(--edge)}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.bars{display:grid;gap:10px}
+.bars>div{display:grid;gap:12px;grid-template-columns:minmax(100px,22%) 1fr auto;align-items:center}
+meter{width:100%;height:16px}
+meter::-webkit-meter-bar{border:0;background:var(--canvas)}
+meter::-webkit-meter-optimum-value{background:var(--action);border-radius:10px}

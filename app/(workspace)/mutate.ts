@@ -6,6 +6,7 @@ import {getDb} from "@/lib/db";
 import {adminWrite,InputError} from "@/lib/admin";
 import {crmWrite} from "@/lib/records";
 import {commercialWrite} from "@/lib/commerce";
+import {importCustomers} from "@/lib/import";
 import {modules} from "@/lib/modules";
 import {createHash} from "node:crypto";
 import {serial} from "@/lib/transaction";
@@ -26,7 +27,7 @@ export async function mutate(_previous:{error:string},form:FormData){
  }
  const kind=form.get("kind");
  if(kind&&!Object.hasOwn(modules,String(kind)))throw new InputError("Unknown record type.");
- const write=["customers","leads","prospects","activities","followups"].includes(String(kind))?crmWrite:commercialWrite;
+ const write=kind==="customers"&&form.get("action")==="import"?importCustomers:["customers","leads","prospects","activities","followups"].includes(String(kind))?crmWrite:commercialWrite;
  const result=kind?await write({tx,member,request:key},form):await adminWrite(tx,member,form);
  await tx.requestLog.create({data:{...request,hash,path:result}});
  return result;

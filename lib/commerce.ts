@@ -74,6 +74,14 @@ async function save(ctx:Context,form:FormData,input:Values){
  check(!source||!["lost","won","cancelled","void","declined","reversed","lapsed"].includes(source.status),"This source is no longer eligible.");
  const customerId=source?.customerId;
  let lines:NewLine[]=[];
+ if(kind==="policies"){
+ if(f.type==="commission")check(f.rate&&decimal(f.rate).lte(100),"Specify a commission rate between 0 and 100.");
+ if(f.type==="renewal")check(f.leadDays&&Number.isInteger(Number(f.leadDays))&&Number(f.leadDays)<=365,"Choose a lead time of up to 365 days.");
+ if(f.type==="evaluation"){
+ const weights=f.weights?.split(",").map(v=>v.trim())||[];
+ check(weights.length===3&&weights.every(v=>/^\d+(\.\d{1,2})?$/.test(v))&&total(weights).eq(100),"Three evaluation weights must total 100.");
+ }
+ }
  if(kind==="products"){
  check(decimal(f.taxRate).lte(100),"Tax must be between 0 and 100 percent.");
  if(f.type==="recurring")check(Number.isInteger(Number(f.months))&&Number(f.months)>0&&Number(f.months)<=120,"Enter an interval of 1–120 months.");
@@ -114,6 +122,12 @@ async function save(ctx:Context,form:FormData,input:Values){
  }
  if(kind==="commissions"&&source){
  check(["posted","reconciled"].includes(source.status),"Only posted collections can qualify.");
+ const day=Temporal.Instant.from(source.effectiveAt!.toISOString()).toZonedDateTimeISO(organization.timezone).toPlainDate().toString();
+ const rules=await tx.workRecord.findMany({where:{organizationId,kind:"policies",status:"published",fields:{path:["type"],equals:"commission"}}});
+ const rule=rules.find(r=>fieldsOf(r).start<=day&&fieldsOf(r).due>day);
+ check(rule,"Publish a commission policy covering the posting date first.");
+ f.rate=fieldsOf(rule).rate;
+ f.policy=rule.number;
  const invoice=await tx.workRecord.findFirstOrThrow({where:{...scope(member,"invoices"),id:source.sourceId!}});
  const order=await tx.workRecord.findFirstOrThrow({where:{id:invoice.sourceId!,organizationId}});
  ownerId=order.ownerId;
@@ -126,6 +140,7 @@ async function save(ctx:Context,form:FormData,input:Values){
  if(kind==="targets"){
  checkedMoney(f.amount);
  if(input.ownerId){
+ check(input.ownerId===member.id||orgAccess(member,"targets.create"),"You can only assign your own targets.");
  const selected=await tx.user.findUniqueOrThrow({where:{organizationId,id:uuid.parse(input.ownerId),status:"active"}});
  ownerId=selected.id;
  }
@@ -206,6 +221,10 @@ export async function commercialWrite(ctx:Context,form:FormData){
  }
  check(modules[kind].states[row.status]?.includes(next),"Invalid transition.");
  const changes:Prisma.WorkRecordUncheckedUpdateInput={status:next,fields:f};
+ if(kind==="policies"&&next==="published"){
+ const existing=await tx.workRecord.findMany({where:{organizationId,kind,status:"published",fields:{path:["type"],equals:f.type}}});
+ check(!existing.some(p=>fieldsOf(p).start<f.due&&fieldsOf(p).due>f.start),"A published policy already covers part of this period.");
+ }
  if(next==="pending_approval"){
  f.requester=member.id;
  f.submittedVersion=String(row.version+1);

@@ -90,6 +90,25 @@ try{
  assert.equal(await db.workRecord.count({where:{kind:"leads"}}),1);
  console.log("Prospect creation and conversion passed");
  await lifecycle(db);
+ for(const route of ["reports/invoice-summary","reports/payment-collections","collections","approvals","performance","sales/pipeline","renewals/calendar","projects/board","admin/policies","admin/templates","quotes/new","catalog/price-lists/new"]){
+ await page.goto(origin+"/"+route);
+ await page.locator("main h1").first().waitFor();
+ assert.equal(await page.getByText("Unable to load this page").count(),0,route);
+ assert.equal(await page.getByText("Page unavailable").count(),0,route);
+ }
+ for(const format of ["xlsx","csv"]){
+ const download=await page.request.get(origin+"/api/v1/reports/invoice-summary?format="+format);
+ assert.equal(download.status(),200);
+ assert((await download.body()).length>50);
+ }
+ await page.goto(origin+"/customers/import");
+ await page.locator("input[type=file]").setInputFiles({name:"test.csv",mimeType:"text/csv",buffer:Buffer.from("name,email\nTest customer,test@example.invalid\nNew customer,new@example.invalid")});
+ await page.getByText("Review import").click();
+ page.once("dialog",d=>d.accept());
+ await page.getByRole("button",{name:"Import 2 valid rows"}).click();
+ await page.getByText("Imported 1 customers. Skipped 1 duplicates.").waitFor();
+ assert.equal(await db.workRecord.count({where:{kind:"customers"}}),2);
+ console.log("Reporting, export, board, calendar and duplicate import checks passed");
  for(const route of ["admin/users","admin/roles","admin/audit","profile/security"]){
  await page.goto(origin+"/"+route);
  await page.locator("main h1").first().waitFor();

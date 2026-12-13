@@ -1,0 +1,77 @@
+import Link from "next/link";
+import {notFound,redirect} from "next/navigation";
+import {Temporal} from "@js-temporal/polyfill";
+import {getDb} from "@/lib/db";
+import {modules,recordPath} from "@/lib/modules";
+import {scope,visible} from "@/lib/records";
+import {allowed,report,reports,sumColumn} from "@/lib/reports";
+import {can,orgAccess,type Member} from "@/lib/access";
+import {InputError} from "@/lib/admin";
+import {Card,Table,Heading,Badge,Pager,skip,pageSize,date,type Params} from "./shared";
+import {RecordLink} from "./records";
+import {Print} from "./controls";
+
+export async function Analytics({member,slug,params}:{member:Member;slug:string[];params:Params}){
+ const db=getDb();
+ const [base,sub,id]=slug;
+ if(base==="approvals"){
+ const kinds=Object.keys(modules).filter(k=>can(member,k+".approve"));
+ const where={AND:[visible(member,kinds),{OR:kinds.map(k=>scope(member,k,"approve"))}],status:"pending_approval"};
+ if(sub){
+ const row=await db.workRecord.findFirst({where:{...where,id:sub}});
+ if(!row)notFound();
+ redirect(recordPath(row.kind,row.id));
+ }
+ const rows=await db.workRecord.findMany({where,include:{creator:true},skip:skip(params),take:pageSize(params),orderBy:{updatedAt:"asc"}});
+ return <><Heading title="Approvals"/><Card title="Awaiting a decision"><Table columns={["Record","Created by","Submitted","Version"]} rows={rows.map(r=>[<RecordLink key={r.id} row={r}/>,r.creator.displayName,date(r.updatedAt,member.organization.timezone),r.version])}/><Pager params={params} total={await db.workRecord.count({where})}/></Card></>
+ }
+ if(base==="performance"&&(!sub||sub==="employees")){
+ if(!can(member,"targets.view"))redirect("/403");
+ const where={...scope(member,"targets"),ownerId:id||undefined};
+ const targets=await db.workRecord.findMany({where,include:{owner:true},skip:skip(params),take:pageSize(params),orderBy:{createdAt:"desc"}});
+ return <><Heading title="Performance"><Link href="/performance/targets">Targets</Link><Link href="/performance/evaluations">Evaluations</Link></Heading><Card><Table columns={["Employee","Target","Status","Value","Actual","Attainment"]} rows={targets.map(r=>{
+ const fields=r.fields as Record<string,string>;
+ return [<Link key={r.id} href={"/performance/employees/"+r.ownerId}>{r.owner.displayName}</Link>,<RecordLink key={r.id} row={r}/>,r.status,String(r.amount),fields.actual,fields.attainment]
+ })}/><Pager params={params} total={await db.workRecord.count({where})}/></Card></>;
+ }
+ const type=base==="collections"?"receivable-aging":sub;
+ if(type==="exports"){
+ const jobs=await db.auditEvent.findMany({where:{organizationId:member.organizationId,actorId:member.id,action:{startsWith:"export."}},take:100,orderBy:{occurredAt:"desc"}});
+ return <><Heading title="Export history"/><Card><Table columns={["Report","Time","Result"]} rows={jobs.map(e=>[e.action.slice(7),date(e.occurredAt),e.outcome])}/></Card></>
+ }
+ if(!type)return <><Heading title="Reports"><Link href="/reports/exports">Export history</Link></Heading><div className="grid2">{Object.entries(reports).filter(([key])=>allowed(member,key)).map(([key,[name,,columns]])=><Card key={key}><Link href={"/reports/"+key}><h2>{name}</h2></Link><p>{columns.join(" · ")}</p></Card>)}</div></>;
+ if(!Object.hasOwn(reports,type))notFound();
+ if(!allowed(member,type))redirect("/403");
+ const args=new URLSearchParams();
+ for(const field of ["start","end","mine"])if(params[field])args.set(field,params[field]!);
+ let result;
+ try{result=await report(member,type,params)}catch(e){
+ if(!(e instanceof InputError||e instanceof RangeError))throw e;
+ return <Card title="Check the reporting period"><p>{e instanceof InputError?e.message:"Use valid dates."}</p><Link href={"/reports/"+type}>Reset dates</Link></Card>
+ }
+ const {title,rows,columns}=result;
+ const data=rows.slice(skip(params),skip(params)+pageSize(params));
+ const buckets=new Map<string,number>();
+ for(const r of rows){const key=r.cells[type==="receivable-aging"?7:3];buckets.set(key,(buckets.get(key)||0)+1)}
+ return <><Heading title={title}><Print/>{allowed(member,type,"export")&&["csv","xlsx"].map(format=><a key={format} href={"/api/v1/reports/"+type+"?"+args+"&format="+format} className="secondary">{format.toUpperCase()}</a>)}</Heading>
+ <Card><form className="row no-print">{type!=="receivable-aging"&&<label>Start<input type="date" name="start" defaultValue={params.start}/></label>}<label>Through<input type="date" name="end" defaultValue={params.end||Temporal.Now.plainDateISO(member.organization.timezone).toString()}/></label><label className="check"><input type="checkbox" name="mine" defaultChecked={!!params.mine}/>My records</label><button className="primary">Run report</button></form>
+ <p>{member.organization.timezone} · {rows.length} rows {type==="receivable-aging"&&" · Outstanding LKR "+sumColumn(rows,5)}</p>
+ <div className="bars">{[...buckets].map(([key,n])=><div key={key}><Badge status={key}/><meter value={n} max={rows.length} aria-label={key}/><strong>{n}</strong></div>)}</div>
+ <Table columns={columns} rows={data.map(r=>r.cells.map((v,i)=>i===0&&r.href?<Link href={r.href} key={r.href}>{v}</Link>:v))}/><Pager params={params} total={rows.length}/></Card></>
+}
+
+export async function Dashboard({member}:{member:Member}){
+ const db=getDb();
+ const domainKeys=["prospects","leads","quotes","orders","invoices","payments","projects","renewals"].filter(k=>can(member,k+".view"));
+ const counts=await Promise.all(domainKeys.map(async kind=>({kind,count:await db.workRecord.count({where:scope(member,kind)})})));
+ const due=can(member,"followups.view")?await db.workRecord.findMany({where:{...scope(member,"followups"),status:{in:["open","in_progress"]}},take:6,orderBy:{dueAt:"asc"}}):[];
+ const recent=await db.workRecord.findMany({where:visible(member),take:6,orderBy:{updatedAt:"desc"}});
+ const staff=orgAccess(member,"users.view")?await db.user.count({where:{organizationId:member.organizationId,status:"active"}}):null;
+ const pipeline=can(member,"leads.view")?await db.workRecord.groupBy({by:["status"],where:scope(member,"leads"),_count:true,_sum:{amount:true}}):[];
+ return <><Heading title={"Welcome, "+member.displayName.split(" ")[0]}>{can(member,"prospects.create")&&<Link href="/sales/prospects/new" className="primary">New prospect</Link>}</Heading>
+ <p>{member.organization.name} · {member.assignments.map(a=>a.role.name).join(", ")||"Waiting for a role assignment"}</p>
+ <div className="stats">{counts.map(({kind,count})=><Link className="panel" href={recordPath(kind)} key={kind}>{modules[kind].label}<strong>{count}</strong></Link>)}{staff!==null&&<Link className="panel" href="/admin/users">Active staff<strong>{staff}</strong></Link>}</div>
+ <div className="grid2">{pipeline.length>0&&<Card title="Pipeline by stage"><div className="bars">{pipeline.map(g=><div key={g.status}><Badge status={g.status}/><meter aria-label={g.status} value={g._count} max={pipeline.reduce((n,s)=>n+s._count,0)}/><strong>{g._count}</strong></div>)}</div><Link href="/sales/pipeline">View pipeline</Link></Card>}
+ {can(member,"followups.view")&&<Card title="Upcoming follow-ups">{due.length===0?<p>No open tasks.</p>:due.map(r=><div key={r.id} className="between"><RecordLink row={r}/><small>{date(r.dueAt,member.organization.timezone)}</small></div>)}<Link href="/followups/calendar">View calendar</Link></Card>}
+ <Card title="Recent records">{recent.map(r=><div className="between" key={r.id}><RecordLink row={r}/><Badge status={r.status}/></div>)}{!recent.length&&<p>No recent records.</p>}</Card></div></>
+}
