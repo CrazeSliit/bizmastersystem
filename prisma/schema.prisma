@@ -62,6 +62,7 @@ model Organization {
   auditEvents   AuditEvent[]
   createdByUser User?        @relation("createdOrganization", fields: [id, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   updatedByUser User?        @relation("updatedOrganization", fields: [id, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  sequences     Sequence[]
 
   @@map("organizations")
 }
@@ -90,6 +91,7 @@ model Branch {
   createdByUser  User?                @relation("createdBranch", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   updatedByUser  User?                @relation("updatedBranch", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   targetEvents   AuditEvent[]         @relation("targetBranch")
+  workRecords    WorkRecord[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, code])
@@ -121,6 +123,7 @@ model Team {
   createdByUser  User?                @relation("createdTeam", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   updatedByUser  User?                @relation("updatedTeam", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   targetEvents   AuditEvent[]         @relation("targetTeam")
+  workRecords    WorkRecord[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, code])
@@ -131,6 +134,9 @@ model Team {
 }
 
 model User {
+  ownedRecords               WorkRecord[]         @relation("Owner")
+  createdRecords             WorkRecord[]         @relation("Creator")
+  editedRecords              WorkRecord[]         @relation("Editor")
   id                         String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   organizationId             String               @map("organization_id") @db.Uuid
   createdAt                  DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -185,6 +191,9 @@ model User {
   updatedAuthSessions        AuthSession[]        @relation("updatedAuthSession")
   mailJobs                   MailJob[]
   notifications              Notification[]
+  recordEvents               RecordEvent[]
+  requestLogs                RequestLog[]
+  allocationEvents           AllocationEvent[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, normalizedEmail])
@@ -377,6 +386,8 @@ model AuthSession {
 }
 
 model AuditEvent {
+  targetRecordId             String?             @map("target_record_id") @db.Uuid
+  targetRecord               WorkRecord?         @relation(fields: [organizationId, targetRecordId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   id                         String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   organizationId             String              @map("organization_id") @db.Uuid
   actorId                    String?             @map("actor_id") @db.Uuid
@@ -530,4 +541,208 @@ model Notification {
 
   @@index([organizationId, recipientId, createdAt])
   @@map("notifications")
+}
+
+model WorkRecord {
+  lines           DocumentLine[]    @relation("Document")
+  usages          DocumentLine[]    @relation("Product")
+  allocations     AllocationEvent[] @relation("Invoice")
+  postings        AllocationEvent[] @relation("Payment")
+  periods         ContractPeriod[]
+  payoutItems     PayoutItem[]      @relation("Payout")
+  batchEntries    PayoutItem[]      @relation("Entry")
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String            @map("organization_id") @db.Uuid
+  branchId        String            @map("branch_id") @db.Uuid
+  ownerId         String            @map("owner_id") @db.Uuid
+  teamId          String?           @map("team_id") @db.Uuid
+  kind            String
+  number          String
+  title           String
+  status          String
+  sourceId        String?           @map("source_id") @db.Uuid
+  customerId      String?           @map("customer_id") @db.Uuid
+  code            String?
+  dueAt           DateTime?         @map("due_at") @db.Timestamptz(6)
+  effectiveAt     DateTime?         @map("effective_at") @db.Timestamptz(6)
+  amount          Decimal?          @db.Decimal(19, 4)
+  currency        String            @default("LKR") @db.VarChar(3)
+  fields          Json              @default("{}")
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdBy       String            @map("created_by") @db.Uuid
+  updatedBy       String            @map("updated_by") @db.Uuid
+  version         Int               @default(1)
+  branch          Branch            @relation(fields: [organizationId, branchId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  owner           User              @relation("Owner", fields: [organizationId, ownerId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  creator         User              @relation("Creator", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  editor          User              @relation("Editor", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  team            Team?             @relation(fields: [organizationId, branchId, teamId], references: [organizationId, branchId, id], onDelete: Restrict, onUpdate: Restrict)
+  source          WorkRecord?       @relation("RecordSource", fields: [organizationId, sourceId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  children        WorkRecord[]      @relation("RecordSource")
+  customer        WorkRecord?       @relation("Customer", fields: [organizationId, customerId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  customerRecords WorkRecord[]      @relation("Customer")
+  events          RecordEvent[]
+  contacts        Contact[]
+  addresses       Address[]
+  auditEvents     AuditEvent[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, kind, number])
+  @@unique([organizationId, kind, code])
+  @@index([organizationId, kind, branchId, status])
+  @@index([organizationId, kind, ownerId, status, dueAt])
+  @@index([organizationId, kind, teamId, status])
+  @@index([organizationId, kind, createdAt])
+  @@index([organizationId, sourceId])
+  @@index([organizationId, customerId])
+  @@map("entity_refs")
+}
+
+model RecordEvent {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  recordId       String     @map("record_id") @db.Uuid
+  actorId        String     @map("actor_id") @db.Uuid
+  action         String
+  fromStatus     String?    @map("from_status")
+  toStatus       String     @map("to_status")
+  reason         String?
+  occurredAt     DateTime   @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  snapshot       Json
+  version        Int
+  actor          User       @relation(fields: [organizationId, actorId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  record         WorkRecord @relation(fields: [organizationId, recordId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([organizationId, recordId, version])
+  @@index([organizationId, occurredAt])
+  @@map("record_history")
+}
+
+model Contact {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  customerId     String     @map("customer_id") @db.Uuid
+  name           String
+  email          String?
+  phone          String?
+  isPrimary      Boolean    @default(false) @map("is_primary")
+  customer       WorkRecord @relation(fields: [organizationId, customerId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([organizationId, customerId])
+  @@index([organizationId, email])
+  @@index([organizationId, phone])
+  @@map("contacts")
+}
+
+model Address {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  customerId     String     @map("customer_id") @db.Uuid
+  type           String
+  street         String
+  city           String
+  country        String
+  isDefault      Boolean    @default(false) @map("is_default")
+  customer       WorkRecord @relation(fields: [organizationId, customerId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([organizationId, customerId])
+  @@map("addresses")
+}
+
+model Sequence {
+  organizationId String       @map("organization_id") @db.Uuid
+  kind           String
+  year           Int
+  counter        Int
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([organizationId, kind, year])
+  @@map("document_sequences")
+}
+
+model RequestLog {
+  organizationId String   @map("organization_id") @db.Uuid
+  actorId        String   @map("actor_id") @db.Uuid
+  key            String   @db.Uuid
+  hash           String
+  path           String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor          User     @relation(fields: [organizationId, actorId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([organizationId, actorId, key])
+  @@map("idempotency_keys")
+}
+
+model DocumentLine {
+  id              String     @id @default(uuid()) @db.Uuid
+  organizationId  String     @map("organization_id") @db.Uuid
+  documentId      String     @map("document_id") @db.Uuid
+  productId       String     @map("product_id") @db.Uuid
+  position        Int
+  sku             String
+  description     String
+  unit            String
+  quantity        Decimal    @db.Decimal(19, 4)
+  price           Decimal    @db.Decimal(19, 4)
+  discount        Decimal    @db.Decimal(19, 4)
+  allocated       Decimal    @db.Decimal(19, 4)
+  taxRate         Decimal    @map("tax_rate") @db.Decimal(9, 6)
+  net             Decimal    @db.Decimal(19, 4)
+  tax             Decimal    @db.Decimal(19, 4)
+  total           Decimal    @db.Decimal(19, 4)
+  projectRequired Boolean    @default(false) @map("project_required")
+  intervalMonths  Int?       @map("interval_months")
+  document        WorkRecord @relation("Document", fields: [organizationId, documentId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  product         WorkRecord @relation("Product", fields: [organizationId, productId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([organizationId, documentId, position])
+  @@index([organizationId, productId])
+  @@map("document_lines")
+}
+
+model AllocationEvent {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  invoiceId      String     @map("invoice_id") @db.Uuid
+  paymentId      String     @map("payment_id") @db.Uuid
+  action         String
+  amount         Decimal    @db.Decimal(19, 4)
+  effectiveAt    DateTime   @default(now()) @map("effective_at") @db.Timestamptz(6)
+  actorId        String     @map("actor_id") @db.Uuid
+  invoice        WorkRecord @relation("Invoice", fields: [organizationId, invoiceId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  payment        WorkRecord @relation("Payment", fields: [organizationId, paymentId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  actor          User       @relation(fields: [organizationId, actorId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([organizationId, paymentId, invoiceId, action])
+  @@index([organizationId, invoiceId, effectiveAt])
+  @@map("allocation_events")
+}
+
+model ContractPeriod {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  contractId     String     @map("contract_id") @db.Uuid
+  cycle          Int
+  start          DateTime   @db.Date
+  endExclusive   DateTime   @map("end_exclusive") @db.Date
+  amount         Decimal    @db.Decimal(19, 4)
+  contract       WorkRecord @relation(fields: [organizationId, contractId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([organizationId, contractId, cycle])
+  @@map("contract_periods")
+}
+
+model PayoutItem {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  payoutId       String     @map("payout_id") @db.Uuid
+  commissionId   String     @map("commission_id") @db.Uuid
+  released       Boolean    @default(false)
+  payout         WorkRecord @relation("Payout", fields: [organizationId, payoutId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  commission     WorkRecord @relation("Entry", fields: [organizationId, commissionId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([organizationId, payoutId, commissionId])
+  @@index([organizationId, commissionId])
+  @@map("payout_items")
 }

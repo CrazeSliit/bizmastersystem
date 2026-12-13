@@ -11,6 +11,7 @@ import {createOTP} from "@better-auth/utils/otp";
 import {base32} from "@better-auth/utils/base32";
 import {getDb} from "../lib/db.ts";
 import {bootstrap} from "../scripts/bootstrap.mjs";
+import {lifecycle} from "./lifecycle.mjs";
 const password=randomBytes(22).toString("hex");
 const port=55869;
 const origin="http://127.0.0.1:3459";
@@ -71,6 +72,24 @@ try{
  assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
  console.log("Invitation, sign-in, MFA enrollment and mobile dashboard passed");
  await page.setViewportSize({width:1400,height:920});
+ await page.goto(origin+"/sales/prospects/new");
+ await page.locator("[name=title]").fill("Test customer");
+ await page.locator("[name=sourceDetails]").fill("Test event");
+ await page.getByRole("button",{name:"Save",exact:true}).click();
+ await page.getByText("Changes saved.").waitFor();
+ const clickTransition=async label=>{
+ await page.locator("summary").getByText(label,{exact:true}).or(page.locator("summary").filter({hasText:label})).first().click();
+ await page.getByRole("button",{name:label,exact:true}).click();
+ };
+ await clickTransition("Contacted");
+ await page.locator("summary").filter({hasText:"Convert to lead"}).click();
+ await page.getByRole("spinbutton",{name:"Estimated value (LKR)"}).fill("2400");
+ await page.getByRole("button",{name:"Convert to lead"}).click();
+ await page.waitForURL("**/sales/leads/*");
+ assert.equal(await db.workRecord.count({where:{kind:"customers"}}),1);
+ assert.equal(await db.workRecord.count({where:{kind:"leads"}}),1);
+ console.log("Prospect creation and conversion passed");
+ await lifecycle(db);
  for(const route of ["admin/users","admin/roles","admin/audit","profile/security"]){
  await page.goto(origin+"/"+route);
  await page.locator("main h1").first().waitFor();

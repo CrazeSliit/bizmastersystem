@@ -99,3 +99,21 @@ tbody tr:hover{background:var(--canvas)}
  .filters input,.filters select{max-width:none}
 }
 @media print{aside,.work header,.mobile,.no-print,.heading{display:none!important}.panel{border:0;box-shadow:none}.work main{padding:0}.table-wrap{max-height:none;overflow:visible}td,th{white-space:normal}.workspace{background:white}}
+
+.detail{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(270px,1fr);gap:18px;align-items:start}
+dl>div{display:grid;grid-template-columns:35% 1fr;gap:14px;padding:12px 0;border-bottom:1px solid var(--edge)}
+dt{color:var(--sub)}dd{overflow-wrap:anywhere}
+summary{cursor:pointer;color:var(--action);font-weight:550}
+details[open]>summary{margin-bottom:14px}
+.board{display:flex;gap:16px;overflow-x:auto}
+.board>div{min-width:235px;flex:1;display:grid;align-content:start;gap:12px;background:var(--canvas);padding:12px;border-radius:10px}
+.global-search{position:relative;min-width:0;margin:0 12px}
+.global-search svg{position:absolute;top:12px;left:10px;color:var(--sub)}
+.global-search input{padding:8px 8px 8px 32px;background:var(--canvas);border-color:var(--edge)}
+@media(max-width:740px){.detail{grid-template-columns:1fr}.crumb{display:none}.work header>.row{flex-wrap:nowrap}.global-search{margin-left:0}.filters label input{width:16px}}
+
+.line{display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:var(--canvas);padding:12px;border-radius:10px}
+.line>label{flex:1;min-width:88px}
+.line>label:first-child{flex:2;min-width:180px}
+.workspace.dark input,.workspace.dark select,.workspace.dark textarea{border-color:var(--edge)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

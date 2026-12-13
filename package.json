@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "setup": "node --conditions=react-server scripts/setup.mjs",
+    "test": "node --test tests/pricing.test.mjs",
+    "test:browser": "node --conditions=react-server tests/browser.mjs",
     "mail:local": "node --conditions=react-server scripts/mail.mjs",
     "postinstall": "prisma generate",
     "dev": "next dev",

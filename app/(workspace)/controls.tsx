@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import {useActionState,useEffect, useRef,useState,type ReactNode} from "react";
+import {startTransition,useActionState,useEffect, useRef,useState,type ReactNode} from "react";
 import {PanelLeft,Menu,X,LogOut,Printer,LoaderCircle,Check} from "lucide-react";
 import {post} from "../(auth)/form";
 import {mutate} from "./mutate";
@@ -24,7 +24,12 @@ export function Form({action,children,label="Save",back,confirm,id,version}:{act
  window.addEventListener("beforeunload",leave);
  return ()=>window.removeEventListener("beforeunload",leave);
  },[busy]);
- return <form className="stack" onChange={()=>{dirty.current=true}} action={submit} onSubmit={e=>{if(busy||(confirm&&!window.confirm(confirm)))e.preventDefault()}}>
+ return <form className="stack" onChange={()=>{dirty.current=true}} onSubmit={e=>{
+ e.preventDefault();
+ if(busy||(confirm&&!window.confirm(confirm)))return;
+ const data=new FormData(e.currentTarget);
+ startTransition(()=>submit(data));
+ }}>
  <input type="hidden" name="action" value={action}/><input type="hidden" name="request" value={key} suppressHydrationWarning/>
  {id&&<input type="hidden" name="id" value={id}/>}{version!==undefined&&<input type="hidden" name="version" value={version}/>}
  {children}

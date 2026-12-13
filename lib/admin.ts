@@ -1,7 +1,7 @@
 import "server-only";
 import {z} from "zod";
-import {invite,staff,type Tx} from "./identity";
-import {orgAccess,type Member} from "./access";
+import {invite,staff,type Tx} from "./identity.ts";
+import {orgAccess,type Member} from "./permissions.ts";
 import {randomUUID} from "node:crypto";
 
 export class InputError extends Error {}
