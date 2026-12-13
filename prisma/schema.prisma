@@ -1,9 +1,413 @@
 generator client {
-  provider               = "prisma-client"
-  output                 = "../lib/generated/prisma"
-  importFileExtension    = "ts"
+  provider            = "prisma-client"
+  output              = "../lib/generated/prisma"
+  importFileExtension = "ts"
 }
 
 datasource db {
   provider = "postgresql"
+}
+
+enum RecordStatus {
+  active
+  inactive
+
+  @@map("record_status")
+}
+
+enum UserStatus {
+  invited
+  active
+  disabled
+
+  @@map("user_status")
+}
+
+enum ScopeType {
+  own
+  assigned
+  team
+  branch
+  org
+
+  @@map("scope_type")
+}
+
+enum DeliveryState {
+  pending
+  sent
+  failed
+
+  @@map("delivery_state")
+}
+
+model Organization {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version       Int          @default(1)
+  createdBy     String?      @map("created_by") @db.Uuid
+  updatedBy     String?      @map("updated_by") @db.Uuid
+  name          String
+  legalName     String       @map("legal_name")
+  slug          String       @unique
+  baseCurrency  String       @default("LKR") @map("base_currency") @db.VarChar(3)
+  timezone      String       @default("Asia/Colombo")
+  locale        String       @default("en-LK")
+  status        RecordStatus @default(active)
+  archivedAt    DateTime?    @map("archived_at") @db.Timestamptz(6)
+  branches      Branch[]
+  users         User[]
+  roles         Role[]
+  auditEvents   AuditEvent[]
+  createdByUser User?        @relation("createdOrganization", fields: [id, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedByUser User?        @relation("updatedOrganization", fields: [id, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("organizations")
+}
+
+model Branch {
+  id             String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String               @map("organization_id") @db.Uuid
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version        Int                  @default(1)
+  createdBy      String?              @map("created_by") @db.Uuid
+  updatedBy      String?              @map("updated_by") @db.Uuid
+  code           String
+  name           String
+  address        Json                 @default("{}") @map("address_json")
+  timezone       String?
+  managerId      String?              @map("manager_id") @db.Uuid
+  status         RecordStatus         @default(active)
+  archivedAt     DateTime?            @map("archived_at") @db.Timestamptz(6)
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  manager        User?                @relation("BranchManager", fields: [organizationId, managerId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  teams          Team[]
+  users          User[]               @relation("PrimaryBranch")
+  assignments    UserRoleAssignment[]
+  auditEvents    AuditEvent[]         @relation("AuditBranch")
+  createdByUser  User?                @relation("createdBranch", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedByUser  User?                @relation("updatedBranch", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetEvents   AuditEvent[]         @relation("targetBranch")
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, code])
+  @@index([organizationId, managerId])
+  @@map("branches")
+}
+
+model Team {
+  id             String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String               @map("organization_id") @db.Uuid
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version        Int                  @default(1)
+  createdBy      String?              @map("created_by") @db.Uuid
+  updatedBy      String?              @map("updated_by") @db.Uuid
+  branchId       String               @map("branch_id") @db.Uuid
+  name           String
+  code           String
+  managerId      String?              @map("manager_id") @db.Uuid
+  parentTeamId   String?              @map("parent_team_id") @db.Uuid
+  status         RecordStatus         @default(active)
+  archivedAt     DateTime?            @map("archived_at") @db.Timestamptz(6)
+  branch         Branch               @relation(fields: [organizationId, branchId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  manager        User?                @relation("TeamManager", fields: [organizationId, managerId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  parent         Team?                @relation("TeamTree", fields: [organizationId, branchId, parentTeamId], references: [organizationId, branchId, id], onDelete: Restrict, onUpdate: Restrict)
+  children       Team[]               @relation("TeamTree")
+  memberships    TeamMembership[]
+  assignments    UserRoleAssignment[]
+  createdByUser  User?                @relation("createdTeam", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedByUser  User?                @relation("updatedTeam", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetEvents   AuditEvent[]         @relation("targetTeam")
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, code])
+  @@unique([organizationId, branchId, id])
+  @@index([organizationId, branchId, parentTeamId])
+  @@index([organizationId, managerId])
+  @@map("teams")
+}
+
+model User {
+  id                         String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId             String               @map("organization_id") @db.Uuid
+  createdAt                  DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version                    Int                  @default(1)
+  createdBy                  String?              @map("created_by") @db.Uuid
+  updatedBy                  String?              @map("updated_by") @db.Uuid
+  authSubject                String?              @unique @map("auth_subject")
+  normalizedEmail            String               @map("normalized_email")
+  displayName                String               @map("display_name")
+  employeeCode               String?              @map("employee_code")
+  phone                      String?
+  status                     UserStatus           @default(invited)
+  primaryBranchId            String?              @map("primary_branch_id") @db.Uuid
+  locale                     String               @default("en-LK")
+  timezone                   String?
+  mfaRequired                Boolean              @default(false) @map("mfa_required")
+  organization               Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  primaryBranch              Branch?              @relation("PrimaryBranch", fields: [organizationId, primaryBranchId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  managedBranches            Branch[]             @relation("BranchManager")
+  managedTeams               Team[]               @relation("TeamManager")
+  memberships                TeamMembership[]     @relation("Member")
+  assignments                UserRoleAssignment[] @relation("Assignee")
+  invitations                Invitation[]         @relation("Invitee")
+  preferences                UserPreference?      @relation("Preferences")
+  sessions                   AuthSession[]        @relation("SessionOwner")
+  auditEvents                AuditEvent[]         @relation("Actor")
+  createdOrganizations       Organization[]       @relation("createdOrganization")
+  updatedOrganizations       Organization[]       @relation("updatedOrganization")
+  createdBranches            Branch[]             @relation("createdBranch")
+  updatedBranches            Branch[]             @relation("updatedBranch")
+  createdTeams               Team[]               @relation("createdTeam")
+  updatedTeams               Team[]               @relation("updatedTeam")
+  createdByUser              User?                @relation("createdUser", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdUsers               User[]               @relation("createdUser")
+  updatedByUser              User?                @relation("updatedUser", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedUsers               User[]               @relation("updatedUser")
+  targetEvents               AuditEvent[]         @relation("targetUser")
+  createdTeamMemberships     TeamMembership[]     @relation("createdTeamMembership")
+  updatedTeamMemberships     TeamMembership[]     @relation("updatedTeamMembership")
+  createdRoles               Role[]               @relation("createdRole")
+  updatedRoles               Role[]               @relation("updatedRole")
+  createdRolePermissions     RolePermission[]     @relation("createdRolePermission")
+  updatedRolePermissions     RolePermission[]     @relation("updatedRolePermission")
+  createdUserRoleAssignments UserRoleAssignment[] @relation("createdUserRoleAssignment")
+  updatedUserRoleAssignments UserRoleAssignment[] @relation("updatedUserRoleAssignment")
+  createdInvitations         Invitation[]         @relation("createdInvitation")
+  updatedInvitations         Invitation[]         @relation("updatedInvitation")
+  createdUserPreferences     UserPreference[]     @relation("createdUserPreference")
+  updatedUserPreferences     UserPreference[]     @relation("updatedUserPreference")
+  createdAuthSessions        AuthSession[]        @relation("createdAuthSession")
+  updatedAuthSessions        AuthSession[]        @relation("updatedAuthSession")
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, normalizedEmail])
+  @@unique([organizationId, employeeCode])
+  @@index([organizationId, primaryBranchId, status])
+  @@map("users")
+}
+
+model TeamMembership {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version        Int          @default(1)
+  createdBy      String?      @map("created_by") @db.Uuid
+  updatedBy      String?      @map("updated_by") @db.Uuid
+  teamId         String       @map("team_id") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  effectiveFrom  DateTime     @default(now()) @map("effective_from") @db.Timestamptz(6)
+  effectiveTo    DateTime?    @map("effective_to") @db.Timestamptz(6)
+  roleInTeam     String       @map("role_in_team")
+  team           Team         @relation(fields: [organizationId, teamId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  user           User         @relation("Member", fields: [organizationId, userId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdByUser  User?        @relation("createdTeamMembership", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedByUser  User?        @relation("updatedTeamMembership", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetEvents   AuditEvent[] @relation("targetTeamMembership")
+
+  @@unique([organizationId, id])
+  @@index([organizationId, userId, effectiveFrom])
+  @@index([organizationId, teamId, effectiveFrom])
+  @@map("team_memberships")
+}
+
+model Role {
+  id             String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String               @map("organization_id") @db.Uuid
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version        Int                  @default(1)
+  createdBy      String?              @map("created_by") @db.Uuid
+  updatedBy      String?              @map("updated_by") @db.Uuid
+  name           String
+  description    String
+  isSystem       Boolean              @default(false) @map("is_system")
+  status         RecordStatus         @default(active)
+  archivedAt     DateTime?            @map("archived_at") @db.Timestamptz(6)
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  permissions    RolePermission[]
+  assignments    UserRoleAssignment[]
+  createdByUser  User?                @relation("createdRole", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedByUser  User?                @relation("updatedRole", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetEvents   AuditEvent[]         @relation("targetRole")
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, name])
+  @@map("roles")
+}
+
+model Permission {
+  key         String           @id
+  domain      String
+  action      String
+  description String
+  roles       RolePermission[]
+
+  @@unique([domain, action])
+  @@map("permissions")
+}
+
+model RolePermission {
+  id             String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version        Int        @default(1)
+  createdBy      String?    @map("created_by") @db.Uuid
+  updatedBy      String?    @map("updated_by") @db.Uuid
+  roleId         String     @map("role_id") @db.Uuid
+  permissionKey  String     @map("permission_key")
+  scopeType      ScopeType  @map("scope_type")
+  role           Role       @relation(fields: [organizationId, roleId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  permission     Permission @relation(fields: [permissionKey], references: [key], onDelete: Restrict, onUpdate: Restrict)
+  createdByUser  User?      @relation("createdRolePermission", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedByUser  User?      @relation("updatedRolePermission", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, roleId, permissionKey, scopeType])
+  @@index([permissionKey])
+  @@map("role_permissions")
+}
+
+model UserRoleAssignment {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version        Int          @default(1)
+  createdBy      String?      @map("created_by") @db.Uuid
+  updatedBy      String?      @map("updated_by") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  roleId         String       @map("role_id") @db.Uuid
+  scopeType      ScopeType    @map("scope_type")
+  teamId         String?      @map("team_id") @db.Uuid
+  branchId       String?      @map("branch_id") @db.Uuid
+  effectiveFrom  DateTime     @default(now()) @map("effective_from") @db.Timestamptz(6)
+  effectiveTo    DateTime?    @map("effective_to") @db.Timestamptz(6)
+  user           User         @relation("Assignee", fields: [organizationId, userId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  role           Role         @relation(fields: [organizationId, roleId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  team           Team?        @relation(fields: [organizationId, teamId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  branch         Branch?      @relation(fields: [organizationId, branchId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdByUser  User?        @relation("createdUserRoleAssignment", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedByUser  User?        @relation("updatedUserRoleAssignment", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetEvents   AuditEvent[] @relation("targetUserRoleAssignment")
+
+  @@unique([organizationId, id])
+  @@index([organizationId, userId, effectiveFrom])
+  @@index([organizationId, roleId])
+  @@index([organizationId, teamId])
+  @@index([organizationId, branchId])
+  @@map("user_role_assignments")
+}
+
+model Invitation {
+  id             String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version        Int           @default(1)
+  createdBy      String?       @map("created_by") @db.Uuid
+  updatedBy      String?       @map("updated_by") @db.Uuid
+  userId         String        @map("user_id") @db.Uuid
+  tokenHash      String        @unique @map("token_hash")
+  expiresAt      DateTime      @map("expires_at") @db.Timestamptz(6)
+  acceptedAt     DateTime?     @map("accepted_at") @db.Timestamptz(6)
+  revokedAt      DateTime?     @map("revoked_at") @db.Timestamptz(6)
+  deliveryState  DeliveryState @default(pending) @map("delivery_state")
+  user           User          @relation("Invitee", fields: [organizationId, userId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdByUser  User?         @relation("createdInvitation", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedByUser  User?         @relation("updatedInvitation", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetEvents   AuditEvent[]  @relation("targetInvitation")
+
+  @@unique([organizationId, id])
+  @@index([organizationId, userId, expiresAt])
+  @@map("invitations")
+}
+
+model UserPreference {
+  id                      String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId          String   @map("organization_id") @db.Uuid
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version                 Int      @default(1)
+  createdBy               String?  @map("created_by") @db.Uuid
+  updatedBy               String?  @map("updated_by") @db.Uuid
+  userId                  String   @map("user_id") @db.Uuid
+  theme                   String   @default("system")
+  locale                  String   @default("en-LK")
+  dateFormat              String   @map("date_format")
+  notificationPreferences Json     @default("{}") @map("notification_preferences_json")
+  user                    User     @relation("Preferences", fields: [organizationId, userId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdByUser           User?    @relation("createdUserPreference", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedByUser           User?    @relation("updatedUserPreference", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, userId])
+  @@map("user_preferences")
+}
+
+model AuthSession {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId String       @map("organization_id") @db.Uuid
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  version        Int          @default(1)
+  createdBy      String?      @map("created_by") @db.Uuid
+  updatedBy      String?      @map("updated_by") @db.Uuid
+  userId         String       @map("user_id") @db.Uuid
+  tokenHash      String       @unique @map("token_hash")
+  expiresAt      DateTime     @map("expires_at") @db.Timestamptz(6)
+  lastSeenAt     DateTime     @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+  revokedAt      DateTime?    @map("revoked_at") @db.Timestamptz(6)
+  user           User         @relation("SessionOwner", fields: [organizationId, userId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  createdByUser  User?        @relation("createdAuthSession", fields: [organizationId, createdBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  updatedByUser  User?        @relation("updatedAuthSession", fields: [organizationId, updatedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetEvents   AuditEvent[] @relation("targetAuthSession")
+
+  @@unique([organizationId, id])
+  @@index([organizationId, userId, expiresAt])
+  @@map("auth_sessions")
+}
+
+model AuditEvent {
+  id                         String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId             String              @map("organization_id") @db.Uuid
+  actorId                    String?             @map("actor_id") @db.Uuid
+  branchId                   String?             @map("branch_id") @db.Uuid
+  action                     String
+  occurredAt                 DateTime            @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  requestId                  String              @map("request_id")
+  outcome                    String
+  safeDiff                   Json                @default("{}") @map("safe_diff_json")
+  reason                     String?
+  organization               Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor                      User?               @relation("Actor", fields: [organizationId, actorId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  branch                     Branch?             @relation("AuditBranch", fields: [organizationId, branchId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetBranchId             String?             @map("target_branch_id") @db.Uuid
+  targetBranch               Branch?             @relation("targetBranch", fields: [organizationId, targetBranchId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetTeamId               String?             @map("target_team_id") @db.Uuid
+  targetTeam                 Team?               @relation("targetTeam", fields: [organizationId, targetTeamId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetUserId               String?             @map("target_user_id") @db.Uuid
+  targetUser                 User?               @relation("targetUser", fields: [organizationId, targetUserId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetTeamMembershipId     String?             @map("target_team_membership_id") @db.Uuid
+  targetTeamMembership       TeamMembership?     @relation("targetTeamMembership", fields: [organizationId, targetTeamMembershipId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetRoleId               String?             @map("target_role_id") @db.Uuid
+  targetRole                 Role?               @relation("targetRole", fields: [organizationId, targetRoleId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetUserRoleAssignmentId String?             @map("target_user_role_assignment_id") @db.Uuid
+  targetUserRoleAssignment   UserRoleAssignment? @relation("targetUserRoleAssignment", fields: [organizationId, targetUserRoleAssignmentId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetInvitationId         String?             @map("target_invitation_id") @db.Uuid
+  targetInvitation           Invitation?         @relation("targetInvitation", fields: [organizationId, targetInvitationId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  targetAuthSessionId        String?             @map("target_auth_session_id") @db.Uuid
+  targetAuthSession          AuthSession?        @relation("targetAuthSession", fields: [organizationId, targetAuthSessionId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([organizationId, occurredAt])
+  @@index([organizationId, actorId, occurredAt])
+  @@index([organizationId, branchId, occurredAt])
+  @@index([requestId])
+  @@map("audit_events")
 }
