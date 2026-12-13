@@ -183,6 +183,8 @@ model User {
   updatedUserPreferences     UserPreference[]     @relation("updatedUserPreference")
   createdAuthSessions        AuthSession[]        @relation("createdAuthSession")
   updatedAuthSessions        AuthSession[]        @relation("updatedAuthSession")
+  mailJobs                   MailJob[]
+  notifications              Notification[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, normalizedEmail])
@@ -410,4 +412,122 @@ model AuditEvent {
   @@index([organizationId, branchId, occurredAt])
   @@index([requestId])
   @@map("audit_events")
+}
+
+model Identity {
+  id               String      @id
+  email            String      @unique
+  name             String
+  emailVerified    Boolean     @default(false)
+  image            String?
+  twoFactorEnabled Boolean     @default(false)
+  createdAt        DateTime    @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime    @updatedAt @db.Timestamptz(6)
+  accounts         Account[]
+  sessions         Session[]
+  twoFactors       TwoFactor[]
+
+  @@map("auth_identities")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  password              String?
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime? @db.Timestamptz(6)
+  refreshTokenExpiresAt DateTime? @db.Timestamptz(6)
+  scope                 String?
+  createdAt             DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime  @updatedAt @db.Timestamptz(6)
+  user                  Identity  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("auth_accounts")
+}
+
+model Session {
+  id        String   @id
+  userId    String
+  token     String   @unique
+  expiresAt DateTime @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+  ipAddress String?
+  userAgent String?
+  user      Identity @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("provider_sessions")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([identifier])
+  @@map("auth_verifications")
+}
+
+model TwoFactor {
+  id                      String    @id
+  userId                  String    @unique
+  secret                  String
+  backupCodes             String
+  verified                Boolean   @default(false)
+  failedVerificationCount Int       @default(0)
+  lockedUntil             DateTime? @db.Timestamptz(6)
+  user                    Identity  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("auth_factors")
+}
+
+model RateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+
+  @@map("auth_rate_limits")
+}
+
+model MailJob {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  recipientId      String   @map("recipient_id") @db.Uuid
+  kind             String
+  encryptedPayload String?  @map("encrypted_payload")
+  state            String   @default("pending")
+  attempts         Int      @default(0)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt        DateTime @map("expires_at") @db.Timestamptz(6)
+  nextAttempt      DateTime @default(now()) @map("next_attempt") @db.Timestamptz(6)
+  recipient        User     @relation(fields: [organizationId, recipientId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([state, nextAttempt])
+  @@map("mail_jobs")
+}
+
+model Notification {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  recipientId    String    @map("recipient_id") @db.Uuid
+  title          String
+  body           String
+  href           String?
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  readAt         DateTime? @map("read_at") @db.Timestamptz(6)
+  recipient      User      @relation(fields: [organizationId, recipientId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([organizationId, recipientId, createdAt])
+  @@map("notifications")
 }
