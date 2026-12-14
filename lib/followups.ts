@@ -3,7 +3,22 @@ import type { Tx } from "./identity.ts";
 import type { Member } from "./member.ts";
 import { can } from "./permissions.ts";
 import { scope, visible } from "./records.ts";
-import type { WorkRecord } from "./generated/prisma/client.ts";
+import type { Prisma, WorkRecord } from "./generated/prisma/client.ts";
+
+export const followupSections = [
+  { key: "prospecting", label: "Prospecting", kinds: ["prospects"] },
+  { key: "leads", label: "Leads", kinds: ["leads"] },
+  { key: "quotations", label: "Quotations", kinds: ["quotes"] },
+  { key: "payments", label: "Payments", kinds: ["orders", "invoices"] },
+  { key: "other", label: "Other", kinds: ["customers", "projects", "renewals", "activities"] },
+];
+type Section = (typeof followupSections)[number];
+
+export function scheduledSection(section: Section): Prisma.WorkRecordWhereInput {
+  const reminder = { fields: { path: ["type"], equals: "payment reminder" } };
+  const related = { source: { is: { kind: { in: section.kinds } } } };
+  return section.key === "payments" ? { OR: [related, reminder] } : { ...related, NOT: reminder };
+}
 
 const steps: Record<string, Record<string, string>> = {
   prospects: { new: "Make first contact", contacted: "Check interest and qualify" },
@@ -20,7 +35,10 @@ const steps: Record<string, Record<string, string>> = {
     sent: "Ask for the customer’s decision",
     rejected: "Review feedback before revising",
   },
-  orders: { confirmed: "Collect the advance and hand over to Operations" },
+  orders: {
+    confirmed: "Collect the advance and hand over to Operations",
+    handed_over: "Record payments now. A reminder follows delivery if a balance remains.",
+  },
   invoices: { issued: "Follow up on the outstanding balance" },
   projects: {
     pending: "Confirm the project start",
@@ -43,14 +61,14 @@ export function nextStep(kind: string, status: string) {
 
 export const suggestionSize = 8;
 
-async function settledInvoices(
+async function invoiceBalances(
   db: Tx,
   organizationId: string,
   rows: Pick<WorkRecord, "kind" | "id" | "amount">[],
 ) {
   const invoices = rows.filter((row) => row.kind === "invoices");
-  const settled = new Set<string>();
-  if (!invoices.length) return settled;
+  const balances = new Map<string, string>();
+  if (!invoices.length) return balances;
   const ids = invoices.map((row) => row.id);
   const where = { organizationId, effectiveAt: { lte: new Date() } };
   const credits = await db.workRecord.groupBy({
@@ -66,20 +84,16 @@ async function settledInvoices(
   const credited = new Map(credits.map((row) => [row.sourceId, row._sum.amount]));
   const paid = new Map(payments.map((row) => [row.invoiceId, row._sum.amount]));
   for (const { id, amount } of invoices) {
-    if (
-      !amount ||
-      amount
-        .minus(credited.get(id) ?? 0)
-        .minus(paid.get(id) ?? 0)
-        .lte(0)
-    )
-      settled.add(id);
+    const due = amount?.minus(credited.get(id) ?? 0).minus(paid.get(id) ?? 0);
+    if (due?.gt(0)) balances.set(id, due.toFixed(2));
   }
-  return settled;
+  return balances;
 }
 
-export async function stageSuggestions(db: Tx, member: Member, offset = 0) {
+export async function stageSuggestions(db: Tx, member: Member, offset = 0, section?: Section, mine = false) {
   if (!can(member, "followups.view")) return [];
+  const kinds = (section?.kinds ?? Object.keys(steps)).filter(kind => steps[kind] && can(member, kind + ".view"));
+  if (!kinds.length) return [];
   const tasks = scope(member, "followups");
   const results = [];
   let skip = 0;
@@ -89,15 +103,16 @@ export async function stageSuggestions(db: Tx, member: Member, offset = 0) {
     const rows = await db.workRecord.findMany({
       where: {
         AND: [
-          visible(member, Object.keys(steps)),
+          visible(member, kinds),
           {
-            OR: Object.entries(steps).map(([kind, actions]) => ({
+            OR: kinds.map((kind) => ({
               kind,
               ...(kind === "invoices" ? { dueAt: { not: null } } : {}),
-              status: { in: Object.keys(actions) },
+              status: { in: Object.keys(steps[kind]) },
             })),
           },
         ],
+        ownerId: mine ? member.id : undefined,
         children: { none: { ...tasks, status: { in: ["open", "in_progress"] } } },
       },
       select: {
@@ -132,16 +147,36 @@ export async function stageSuggestions(db: Tx, member: Member, offset = 0) {
       skip,
       take: 50,
     });
-    const settled = await settledInvoices(db, member.organizationId, rows);
+    const pending = rows.filter((row) => row.kind === "orders" && row.status === "handed_over");
+    const bills =
+      pending.length && can(member, "orders.create")
+        ? await db.workRecord.findMany({
+            where: {
+              organizationId: member.organizationId,
+              kind: "invoices",
+              status: "issued",
+              sourceId: { in: pending.map((row) => row.id) },
+              source: { is: { ownerId: member.id } },
+            },
+            select: { id: true, sourceId: true, kind: true, amount: true },
+          })
+        : [];
+    const balances = await invoiceBalances(db, member.organizationId, [...rows, ...bills]);
     for (const source of rows) {
       const completed = source.children[0]?.effectiveAt;
       if (completed && completed >= (source.events[0]?.occurredAt ?? source.createdAt)) continue;
-      if (settled.has(source.id)) continue;
+      if (source.kind === "invoices" && !balances.has(source.id)) continue;
+      const waiting = source.kind === "orders" && source.status === "handed_over";
+      const bill = waiting
+        ? bills.find((b) => b.sourceId === source.id && b.amount?.eq(source.amount?.toString() ?? "0"))
+        : undefined;
+      const outstanding = bill && balances.get(bill.id);
+      if (waiting && !outstanding) continue;
       if (remaining > 0) {
         remaining--;
         continue;
       }
-      results.push({ ...source, action: nextStep(source.kind, source.status) });
+      results.push({ ...source, outstanding, action: nextStep(source.kind, source.status) });
       if (results.length > suggestionSize) break;
     }
     if (rows.length < 50) break;

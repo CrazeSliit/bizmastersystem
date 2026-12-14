@@ -642,6 +642,44 @@ tbody tr:hover {
   }
 }
 
+.followup-tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px,100%), 1fr));
+  gap: 10px;
+}
+.followup-tabs a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 14px;
+}
+.followup-tabs a:hover,
+.followup-tabs a[aria-current] {
+  color: var(--action);
+  border-color: var(--action);
+  background: var(--pale);
+  text-decoration: none;
+}
+.followup-tabs strong {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 16px;
+  font-size: 12px;
+  background: var(--canvas);
+}
+.followup-tabs [aria-current] strong {
+  color: white;
+  background: var(--button);
+}
+@media (max-width: 560px) {
+  .followup-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .followup-tabs a { gap: 4px; padding: 11px 8px; font-size: 13px; }
+  .followup-tabs svg { display: none; }
+}
 .stage-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;

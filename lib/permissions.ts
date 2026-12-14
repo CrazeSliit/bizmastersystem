@@ -1,7 +1,13 @@
 import type { Member } from "./member.ts";
 export type { Member };
+export function isSalesperson(member: Member) {
+  return member.assignments.length > 0 && member.assignments.every(
+    ({ role }) => role.isSystem && role.name === "Salesperson",
+  );
+}
 export function grants(member: Member, key: string) {
   key = key.replace(/^(policies|templates)\./, "settings.");
+  const personal = !["products", "packages", "price-lists"].includes(key.split(".")[0]);
   return member.assignments
     .filter(
       ({ role }) =>
@@ -11,7 +17,9 @@ export function grants(member: Member, key: string) {
       a.role.permissions
         .filter((p) => p.permissionKey === key)
         .map((p) => ({
-          scope: a.scopeType === "org" ? p.scopeType : a.scopeType,
+          scope: personal && a.role.isSystem && a.role.name === "Salesperson"
+            ? "own" as const
+            : a.scopeType === "org" ? p.scopeType : a.scopeType,
           branchId: a.branchId,
           teamId: a.teamId,
           maximum: p.scopeType,

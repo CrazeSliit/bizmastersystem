@@ -367,6 +367,7 @@ export async function lifecycle(db) {
   const linked = (kind) => db.workRecord.findFirstOrThrow({ where: { kind, sourceId: delivery.id } });
   const bill = await linked("invoices");
   assert.equal((await balance(db, bill)).due.toString(), "800");
+  assert.equal((await suggestions()).find((item) => item.id === handed.id)?.outstanding, "800.00");
   const assignedProjects = await db.workRecord.findMany({
     where: { sourceId: delivery.id, kind: "projects" },
     include: { team: true },
@@ -383,6 +384,48 @@ export async function lifecycle(db) {
     assignments: operations.assignments.map((a) => ({ ...a, scopeType: "team", teamId: shared.teamId })),
   };
   await assert.rejects(move(creative, "active", {}, techOnly));
+  // Test early settlement and delivery without changing the later reporting fixtures.
+  await assert.rejects(
+    serial(db, async (tx) => {
+      const apply = async (row, member, next, extra = {}) => {
+        const form = new FormData();
+        for (const [name, value] of Object.entries({
+          kind: row.kind,
+          id: row.id,
+          version: row.version,
+          action: "transition",
+          next,
+          ...extra,
+        }))
+          form.set(name, String(value));
+        await commercialWrite({ tx, member, request: randomUUID() }, form);
+        return tx.workRecord.findUniqueOrThrow({ where: { id: row.id } });
+      };
+      const paid = await apply(handed, salesperson, "balance_received", {
+        ...receipt,
+        amount: "800",
+        code: randomUUID(),
+      });
+      assert.equal(paid.status, "handed_over");
+      assert.equal((await balance(tx, bill)).due.toString(), "0");
+      for (const project of assignedProjects) {
+        const active = await apply(project, operations, "active");
+        await apply(active, operations, "closed", { evidence: "Delivered" });
+      }
+      assert.equal(
+        await tx.workRecord.count({ where: { kind: "followups", sourceId: delivery.id } }),
+        0,
+      );
+      throw new Error("Early settlement verified");
+    }),
+    /Early settlement verified/,
+  );
+  await assert.rejects(
+    move(handed, "balance_received", { ...receipt, amount: "801", code: randomUUID() }, salesperson),
+    /exceeds/,
+  );
+  await move(handed, "balance_received", { ...receipt, amount: "200", code: randomUUID() }, salesperson);
+  assert.equal((await suggestions()).find((item) => item.id === handed.id)?.outstanding, "600.00");
   assert.equal(
     await db.workRecord.count({ where: { ...scope(operations, "projects"), id: shared.id } }),
     1,
@@ -397,7 +440,7 @@ export async function lifecycle(db) {
   const collection = await linked("followups");
   await assert.rejects(move(collection, "completed", { outcome: "Paid" }), /Record the payment/);
   assert.equal(collection.ownerId, salesperson.id);
-  assert.match(collection.title, /800.00/);
+  assert.match(collection.title, /600.00/);
   const finished = await fetchRow(delivery.id);
   assert.equal(finished.status, "completed");
   const partial = await move(
@@ -406,8 +449,13 @@ export async function lifecycle(db) {
     { ...receipt, code: randomUUID() },
     salesperson,
   );
-  assert.match((await fetchRow(collection.id)).title, /400.00/);
-  await move(partial, "balance_received", { ...receipt, code: randomUUID() }, salesperson);
+  assert.match((await fetchRow(collection.id)).title, /200.00/);
+  await move(
+    partial,
+    "balance_received",
+    { ...receipt, amount: "200", code: randomUUID() },
+    salesperson,
+  );
   assert.equal((await fetchRow(collection.id)).status, "completed");
   assert.equal((await balance(db, bill)).due.toString(), "0");
   console.log("Customer acceptance, advance, shared project and salesperson collection passed");

@@ -603,7 +603,8 @@ async function recordOrderPayment(ctx: Context, input: Values) {
   const order = await target(ctx, "orders", input, "create");
   const advance = input.next === "advance_received";
   check(
-    order.ownerId === member.id && order.status === (advance ? "confirmed" : "completed"),
+    order.ownerId === member.id &&
+      (advance ? order.status === "confirmed" : ["handed_over", "completed"].includes(order.status)),
     "Only the assigned salesperson can record payment at this stage.",
   );
   const quote = await sourceFor(ctx, { sourceId: order.sourceId! }, ["quotes"]);
@@ -700,7 +701,7 @@ async function recordOrderPayment(ctx: Context, input: Values) {
       undefined,
       "payment",
     );
-    await syncCollection(ctx, order, invoice);
+    if (order.status === "completed") await syncCollection(ctx, order, invoice);
   }
   return recordPath("orders", order.id);
 }

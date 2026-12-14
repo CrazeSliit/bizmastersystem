@@ -5,7 +5,9 @@ import { getDb } from "@/lib/db";
 import { can, orgAccess, type Member } from "@/lib/access";
 import { ImportCustomers } from "./import";
 import { ProductName } from "./product-name";
-import { nextStep, stageSuggestions, suggestionSize } from "@/lib/followups";
+import { followupSections, scheduledSection, nextStep, stageSuggestions, suggestionSize } from "@/lib/followups";
+import { isSalesperson } from "@/lib/permissions";
+import { UserSearch, Target, FileText, Wallet, ListChecks } from "lucide-react";
 import { modules, recordPath, editable, requiredReason, displayStage } from "@/lib/modules";
 import { scope, visible, localTime, assignable, type Values } from "@/lib/records";
 import type { WorkRecord, Prisma } from "@/lib/generated/prisma/client";
@@ -554,12 +556,34 @@ export function filters({ member, kind, params }: View): Prisma.WorkRecordWhereI
     ownerId: params.mine ? member.id : undefined,
   };
 }
-async function StageFollowups({ member, params }: Pick<View, "member" | "params">) {
+const sectionIcons = [UserSearch, Target, FileText, Wallet, ListChecks];
+async function followupTabs(member: Member, params: Params, calendar: boolean) {
+  const db = getDb();
+  const mine = !!params.mine || isSalesperson(member);
   const page = Math.max(1, Math.min(10000, Number.parseInt(params.stagePage ?? "1") || 1));
-  const items = await stageSuggestions(getDb(), member, (page - 1) * suggestionSize);
+  const tabs = await Promise.all(followupSections.map(async (section, index) => {
+    const [scheduled, steps] = await Promise.all([
+      db.workRecord.count({where:{
+        AND:[scope(member,"followups"), scheduledSection(section)],
+        ownerId: mine ? member.id : undefined,
+        status:{in:["open","in_progress"]},
+      }}),
+      calendar ? [] : stageSuggestions(db,member,0,section,mine),
+    ]);
+    return { ...section, Icon: sectionIcons[index], steps,
+      count: scheduled + Math.min(steps.length, suggestionSize), more: steps.length > suggestionSize };
+  }));
+  const current = tabs.find(t => t.key === params.section) ?? tabs.find(t => t.count) ?? tabs[0];
+  const items = !calendar && page > 1 ? await stageSuggestions(db,member,(page-1)*suggestionSize,current,mine) : current.steps;
+  return {tabs, current, items, page};
+}
+function StageFollowups({ member, params, items, page }: Pick<View, "member" | "params"> & {
+  items: Awaited<ReturnType<typeof stageSuggestions>>; page:number;
+}) {
+  if (!items.length && page === 1) return null;
   const href = (n: number) => "?" + new URLSearchParams({ ...params, stagePage: String(n) });
   return (
-    <Card title="Next steps by stage">
+    <Card title="Next steps">
       {items.length === 0 && <p>No unscheduled follow-ups for these stages.</p>}
       <div className="stage-list">
         {items.slice(0, suggestionSize).map((item) => (
@@ -574,6 +598,7 @@ async function StageFollowups({ member, params }: Pick<View, "member" | "params"
               </Link>
             </div>
             <div>
+              {item.outstanding && <strong>Outstanding · {money(item.outstanding)}</strong>}
               <strong>{item.action}</strong>
               <p>
                 {item.owner.displayName}
@@ -586,14 +611,20 @@ async function StageFollowups({ member, params }: Pick<View, "member" | "params"
                     })}
               </p>
             </div>
-            {can(member, "followups.create") && (
-              <Link
-                className="secondary"
-                href={"/followups/new?source=" + item.id}
-                aria-label={"Schedule follow-up for " + item.number}
-              >
-                Schedule
+            {item.outstanding ? (
+              <Link className="secondary" href={recordPath(item.kind, item.id)}>
+                Record payment
               </Link>
+            ) : (
+              can(member, "followups.create") && (
+                <Link
+                  className="secondary"
+                  href={"/followups/new?source=" + item.id}
+                  aria-label={"Schedule follow-up for " + item.number}
+                >
+                  Schedule
+                </Link>
+              )
             )}
           </div>
         ))}
@@ -610,7 +641,10 @@ async function StageFollowups({ member, params }: Pick<View, "member" | "params"
 async function List({ member, kind, params, mode }: View & { mode?: string }) {
   const mod = modules[kind];
   const db = getDb();
-  const where = filters({ member, kind, params });
+  const followups = kind === "followups" ? await followupTabs(member, params, mode === "calendar") : null;
+  if (followups) params = {...params, section:followups.current.key};
+  const base = filters({ member, kind, params });
+  const where: Prisma.WorkRecordWhereInput = followups ? { AND: [base, scheduledSection(followups.current)] } : base;
   const division = kind === "projects" && divisions.find((name) => name === params.division);
   if (division) where.team = { is: { name: division } };
   const zone = member.organization.timezone;
@@ -676,7 +710,7 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
               : "Project board"
             : calendar
               ? mod.label + " calendar"
-              : mod.label
+              : followups && isSalesperson(member) ? "My follow-ups" : mod.label
         }
         create={
           can(member, kind + ".create") && mod.manual !== false
@@ -690,7 +724,7 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
           </Link>
         )}
         {other && (
-          <Link href={mode ? recordPath(kind) : "/" + other} className="secondary">
+          <Link href={(mode ? recordPath(kind) : "/" + other) + (followups ? "?section=" + followups.current.key : "")} className="secondary">
             {mode ? "List" : kind === "leads" ? "Sales Stages" : label(other.split("/").at(-1)!)}
           </Link>
         )}
@@ -700,9 +734,22 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
           Imported {params.imported} customers. Skipped {params.skipped} duplicates.
         </p>
       )}
-      {kind === "followups" && !calendar && <StageFollowups member={member} params={params} />}
+      {followups && (
+        <nav className="followup-tabs" aria-label="Follow-up categories">
+          {followups.tabs.map(({key,label,Icon,count,more}) => (
+            <Link key={key} aria-current={key === followups.current.key ? "page" : undefined}
+              href={"?" + new URLSearchParams({ section:key, ...(params.mine ? {mine:"on"} : {}), ...(calendar && params.month ? {month:params.month} : {}) })}>
+              <Icon aria-hidden="true" />
+              <span>{label}</span>
+              <strong aria-label={count + (more ? " or more" : "") + " open"}>{count}{more && "+"}</strong>
+            </Link>
+          ))}
+        </nav>
+      )}
+      {followups && !calendar && <StageFollowups member={member} params={params} items={followups.items} page={followups.page} />}
       <Card title={kind === "followups" && !calendar ? "Scheduled follow-ups" : undefined}>
-        <Filter params={params}>
+        <Filter key={followups?.current.key} params={params} clearHref={followups ? "?section=" + followups.current.key : undefined}>
+          {followups && <input type="hidden" name="section" value={followups.current.key} />}
           {kind === "projects" && (
             <select name="division" aria-label="Operations team" defaultValue={params.division}>
               <option value="">All Operations teams</option>
@@ -736,10 +783,10 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
               defaultValue={params.month ?? Temporal.Now.plainDateISO(zone).toString().slice(0, 7)}
             />
           )}
-          <label className="check">
+          {!isSalesperson(member) && <label className="check">
             <input type="checkbox" name="mine" defaultChecked={!!params.mine} />
             Mine
-          </label>
+          </label>}
         </Filter>
         {board ? (
           <div className="board">

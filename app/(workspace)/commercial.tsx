@@ -7,7 +7,7 @@ import { billable } from "@/lib/invoicing";
 import { catalogPrices } from "@/lib/catalog";
 import type { WorkRecord } from "@/lib/generated/prisma/client";
 import { Card, Table, Field, date } from "./shared";
-import { Form, Print } from "./controls";
+import { Form, Print, PaymentAmount } from "./controls";
 import { ItemGrid } from "./items";
 import { displayStage, modules, recordPath } from "@/lib/modules";
 import Link from "next/link";
@@ -58,8 +58,7 @@ export async function OrderPayment({ row, member }: { row: WorkRecord; member: M
   const summary = invoice ? await balance(db, invoice) : null;
   const due = summary?.due ?? row.amount;
   if (!due || !row.amount || (invoice && !invoice.amount?.eq(row.amount.toString()))) return null;
-  const collect =
-    due.gt(0) && (advance ? !summary || summary.paid.isZero() : row.status === "completed");
+  const collect = due.gt(0) && (advance ? !summary || summary.paid.isZero() : !!invoice);
   const methods = modules.payments.fields.find((field) => field.name === "method")!.options!;
   return (
     <Card title={advance ? "Advance payment" : "Payment summary"}>
@@ -74,8 +73,12 @@ export async function OrderPayment({ row, member }: { row: WorkRecord; member: M
           Outstanding<strong>{money(due)}</strong>
         </div>
       </div>
-      {row.status === "handed_over" && (
-        <p>With Operations. Follow up on any outstanding balance after delivery.</p>
+      {due.isZero() && <strong>Paid in full</strong>}
+      {row.status === "handed_over" && collect && (
+        <p>
+          Record any payment already received. Only the remaining balance will need follow-up after
+          delivery.
+        </p>
       )}
       {collect && (
         <Form
@@ -94,12 +97,7 @@ export async function OrderPayment({ row, member }: { row: WorkRecord; member: M
           )}
           {advance && <DeliveryPlan row={row} />}
           <div className="grid2">
-            <Field
-              label={advance ? "Advance received (LKR)" : "Payment received (LKR)"}
-              name="amount"
-              type="number"
-              required
-            />
+            <PaymentAmount key={row.version} advance={advance} due={due.toFixed(2)} />
             <Field label="Payment method" name="method" options={methods.map((m) => [m, m])} required />
           </div>
           <Field label="Receipt or transaction reference" name="code" required />

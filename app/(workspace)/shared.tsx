@@ -120,7 +120,7 @@ export function Field({
     </label>
   );
 }
-export function Filter({ params, children }: { params: Params; children?: ReactNode }) {
+export function Filter({ params, children, clearHref = "?" }: { params: Params; children?: ReactNode; clearHref?: string }) {
   return (
     <form className="filters row">
       <input name="q" aria-label="Search records" placeholder="Search records" defaultValue={params.q} />
@@ -129,7 +129,7 @@ export function Filter({ params, children }: { params: Params; children?: ReactN
         <Search />
         Search
       </button>
-      <Link href="?">Clear</Link>
+      <Link href={clearHref}>Clear</Link>
     </form>
   );
 }

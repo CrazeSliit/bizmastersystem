@@ -7,6 +7,7 @@ import { modules, recordPath } from "@/lib/modules";
 import { scope, visible } from "@/lib/records";
 import { allowed, report, reports, sumColumn } from "@/lib/reports";
 import { can, orgAccess, type Member } from "@/lib/access";
+import { isSalesperson } from "@/lib/permissions";
 import { InputError } from "@/lib/admin";
 import { Card, Table, Heading, Badge, Pager, skip, pageSize, date, type Params } from "./shared";
 import { RecordLink } from "./records";
@@ -258,7 +259,7 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
       })
     : [];
   const recent = await db.workRecord.findMany({
-    where: visible(member),
+    where: { ...visible(member), ownerId: isSalesperson(member) ? member.id : undefined },
     take: 6,
     orderBy: { updatedAt: "desc" },
   });

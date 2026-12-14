@@ -7,7 +7,7 @@ Use the authenticated action endpoint and version checks below for each step.
 1. Record customer confirmation on the quote with `actions/accept` and `evidence`. Draft, sent and previously submitted quotes support direct customer acceptance. Lead quotes create a confirmed order. Renewal quotes retain the renewal workflow.
 2. On the assigned salesperson's order, use `actions/advance_received` with the actual `amount`, `method` and unique payment reference `code`. This issues or reuses one full invoice, posts a receipt and creates one project for each Operations team named on the order.
 3. Each team uses `actions/start` and then `actions/close` with delivery `evidence` on its own project. Closing the last project triggers one payment reminder for any unpaid balance.
-4. On the completed order use `actions/balance_received` with the same payment fields for each new receipt. The reminder updates after partial payments and closes at zero balance.
+4. Use `actions/balance_received` on a handed-over or completed order with the same payment fields for each new receipt. Early payments leave the project in Operations. After delivery the reminder updates after partial payments and closes at zero balance.
 
 ### Operations routing
 

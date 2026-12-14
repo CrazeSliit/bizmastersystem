@@ -4,6 +4,29 @@ import { startTransition, useActionState, useEffect, useRef, useState, type Reac
 import { PanelLeft, Menu, X, LogOut, Printer, LoaderCircle, Check } from "lucide-react";
 import { post } from "../(auth)/form";
 import { mutate } from "./mutate";
+export function PaymentAmount({ due, advance }: { due: string; advance: boolean }) {
+  const [amount, setAmount] = useState("");
+  return (
+    <div>
+      <label>
+        {advance ? "Advance received (LKR)" : "Payment received (LKR)"}
+        <input
+          name="amount"
+          type="number"
+          min="0.01"
+          max={due}
+          step="0.01"
+          required
+          value={amount}
+          onChange={(event) => setAmount(event.target.value)}
+        />
+      </label>
+      <button type="button" className="link" onClick={() => setAmount(due)}>
+        Use full balance
+      </button>
+    </div>
+  );
+}
 export function Sidebar({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
