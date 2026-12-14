@@ -1,2 +1,4 @@
-import {Access} from "../access";
-export default function Page(){return <Access mode="mfa"/>}
+import { Access } from "../access";
+export default function Page() {
+  return <Access mode="mfa" />;
+}

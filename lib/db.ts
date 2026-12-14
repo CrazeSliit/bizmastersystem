@@ -11,11 +11,14 @@ export function getDb(): PrismaClient {
   if (!connectionString) throw new Error("DATABASE_URL is required.");
 
   const schema = new URL(connectionString).searchParams.get("schema") ?? "public";
-  const adapter = new PrismaPg({
-    connectionString,
-    enableChannelBinding: true,
-    connectionTimeoutMillis: 15_000,
-  }, { schema });
+  const adapter = new PrismaPg(
+    {
+      connectionString,
+      enableChannelBinding: true,
+      connectionTimeoutMillis: 15_000,
+    },
+    { schema },
+  );
   server.prisma = new PrismaClient({ adapter });
   return server.prisma;
 }

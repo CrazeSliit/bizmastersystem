@@ -2,16 +2,19 @@
   "name": "bizmastersystem",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "setup": "node --conditions=react-server scripts/setup.mjs",
     "test": "node --test tests/pricing.test.mjs",
     "test:browser": "node --conditions=react-server tests/browser.mjs",
     "mail:local": "node --conditions=react-server scripts/mail.mjs",
+    "worker": "node --conditions=react-server scripts/worker.mjs",
     "postinstall": "prisma generate",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "typecheck": "next typegen && tsc --noEmit",
     "test:db": "node --conditions=react-server --test tests/identity-foundation.test.mjs"
   },
   "dependencies": {
@@ -29,6 +32,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "server-only": "^0.0.1",
+    "sharp": "^0.35.6",
     "zod": "^4.6.7"
   },
   "devDependencies": {

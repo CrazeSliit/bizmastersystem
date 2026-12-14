@@ -194,6 +194,8 @@ model User {
   recordEvents               RecordEvent[]
   requestLogs                RequestLog[]
   allocationEvents           AllocationEvent[]
+  attachments                Attachment[]
+  comments                   Comment[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, normalizedEmail])
@@ -586,6 +588,9 @@ model WorkRecord {
   contacts        Contact[]
   addresses       Address[]
   auditEvents     AuditEvent[]
+  jobs            Job[]
+  attachments     Attachment[]
+  comments        Comment[]
 
   @@unique([organizationId, id])
   @@unique([organizationId, kind, number])
@@ -745,4 +750,54 @@ model PayoutItem {
   @@unique([organizationId, payoutId, commissionId])
   @@index([organizationId, commissionId])
   @@map("payout_items")
+}
+
+model Job {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  recordId       String     @map("record_id") @db.Uuid
+  type           String
+  dedupeKey      String     @map("dedupe_key")
+  status         String     @default("queued")
+  scheduledAt    DateTime   @map("scheduled_at") @db.Timestamptz(6)
+  leaseUntil     DateTime?  @map("lease_until") @db.Timestamptz(6)
+  attempts       Int        @default(0)
+  lastError      String?    @map("last_error")
+  record         WorkRecord @relation(fields: [organizationId, recordId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([organizationId, dedupeKey])
+  @@index([status, scheduledAt])
+  @@index([organizationId, recordId])
+  @@map("jobs")
+}
+
+model Attachment {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  recordId       String     @map("record_id") @db.Uuid
+  uploadedBy     String     @map("uploaded_by") @db.Uuid
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  filename       String
+  checksum       String
+  byteSize       Int        @map("byte_size")
+  content        Bytes
+  uploader       User       @relation(fields: [organizationId, uploadedBy], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  record         WorkRecord @relation(fields: [organizationId, recordId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([organizationId, recordId, checksum])
+  @@map("attachments")
+}
+
+model Comment {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  recordId       String     @map("record_id") @db.Uuid
+  authorId       String     @map("author_id") @db.Uuid
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  body           String
+  author         User       @relation(fields: [organizationId, authorId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+  record         WorkRecord @relation(fields: [organizationId, recordId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([organizationId, recordId, createdAt])
+  @@map("comments")
 }

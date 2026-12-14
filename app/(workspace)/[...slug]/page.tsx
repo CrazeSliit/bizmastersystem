@@ -1,64 +1,157 @@
-import {Analytics,Dashboard} from "../reporting";
-import {ChartColumn,ClipboardCheck,Wallet,Target} from "lucide-react";
+import { Analytics, Dashboard } from "../reporting";
 import Link from "next/link";
-import {Suspense} from "react";
-import {LayoutDashboard,Users,Building,Shield,Settings,Bell,ScrollText,Network,Activity,Mail} from "lucide-react";
-import {notFound} from "next/navigation";
-import {requireMember,orgAccess} from "@/lib/access";
-import {getDb} from "@/lib/db";
-import {Brand} from "../../brand";
-import {SignOut,Sidebar} from "../controls";
-import {Admin} from "../admin";
-import {Records,RecordLink} from "../records";
-import {can} from "@/lib/access";
-import {modules,recordPath} from "@/lib/modules";
-import {visible} from "@/lib/records";
-import {Folder,Search} from "lucide-react";
-import {Heading,Card,type Params} from "../shared";
+import { Suspense } from "react";
+import { notFound } from "next/navigation";
+import { requireMember } from "@/lib/access";
+import { getDb } from "@/lib/db";
+import { Bell, Search, Plus } from "lucide-react";
+import { Navigation } from "../navigation";
+import { SignOut } from "../controls";
+import { Admin } from "../admin";
+import { Records, RecordLink } from "../records";
+import { can } from "@/lib/access";
+import { modules, recordPath } from "@/lib/modules";
+import { visible } from "@/lib/records";
+import { Heading, Card, type Params } from "../shared";
 
-const adminLinks=[
- ["users","Staff",Users,"users"],["roles","Roles",Shield,"roles"],["branches","Branches",Building,"settings"],["teams","Teams",Network,"settings"],["settings","Settings",Settings,"settings"],["audit","Audit history",ScrollText,"audit"],["jobs","Mail queue",Mail,"jobs"],["system","System health",Activity,"settings"]
-] as const;
-async function Workspace(props:PageProps<"/[...slug]">){
- const {slug}=await props.params;
- const raw=await props.searchParams;
- const params:Params={};
- for(const [key,value] of Object.entries(raw))if(typeof value==="string")params[key]=value;
- const member=await requireMember();
- const {organizationId}=member;
- const db=getDb();
- const unread=await db.notification.count({where:{organizationId,recipientId:member.id,readAt:null}});
- const [base,section,item]=slug;
- const nav=adminLinks.filter(([, , ,domain])=>orgAccess(member,domain+".view"));
- const domains=Object.keys(modules).filter(k=>can(member,k+".view"));
- let content;
- if(base==="403")content=<Card title="Access denied"><p>Your role does not include access to this page.</p><Link href="/dashboard">Back to dashboard</Link></Card>;
- else if(base==="dashboard"){
- content=<Dashboard member={member}/>;
- }else if(["approvals","reports","collections"].includes(base)||(base==="performance"&&(!section||section==="employees"))){
- content=<Analytics member={member} slug={slug} params={params}/>;
- }else if(base==="search"){
- const q=params.q?.trim().slice(0,100)||"";
- const results=q.length<2?[]:await db.workRecord.findMany({where:{AND:[visible(member),{OR:[{title:{contains:q,mode:"insensitive"}},{number:{contains:q,mode:"insensitive"}}]}]},take:50,orderBy:{updatedAt:"desc"}});
- content=<><Heading title="Search"/><Card title={q.length<2?"Enter two or more characters":results.length+" matching records"}>{results.map(r=><RecordLink row={r} key={r.id}/>)}</Card></>;
- }else if(["admin","profile","notifications"].includes(base)&&!(base==="admin"&&["templates","policies"].includes(section))){
- if(item&&item!=="new"&&!/^[0-9a-f-]{36}$/.test(item))notFound();
- content=<Admin member={member} slug={slug} params={params}/>
- }else content=<Records member={member} slug={slug} params={params}/>;
- return <div className={"workspace "+(member.preferences?.theme||"system")}>
- <Sidebar><Brand/><nav><Link className={base==="dashboard"?"selected":""} href="/dashboard" title="Dashboard"><LayoutDashboard/><span>Dashboard</span></Link>
- {domains.length>0&&<h3>Workspace</h3>}{domains.map(k=><Link key={k} href={recordPath(k)} title={modules[k].label} className={slug.join("/").startsWith(modules[k].path)?"selected":""}><Folder/><span>{modules[k].label}</span></Link>)}
-
- {can(member,"invoices.view")&&can(member,"reports.view")&&<Link href="/collections"><Wallet/><span>Collections</span></Link>}
- {can(member,"targets.view")&&<Link href="/performance"><Target/><span>Performance</span></Link>}
- {domains.some(k=>can(member,k+".approve"))&&<Link href="/approvals"><ClipboardCheck/><span>Approvals</span></Link>}
- {(can(member,"reports.view")||orgAccess(member,"audit.view"))&&<Link href="/reports"><ChartColumn/><span>Reports</span></Link>}
- {nav.length>0&&<h3>Administration</h3>}{nav.map(([key,label,Icon])=><Link key={key} href={"/admin/"+key} title={label} className={section===key?"selected":""}><Icon/><span>{label}</span></Link>)}</nav></Sidebar>
- <div className="work"><header><span className="crumb">{slug.filter(s=>s.length<32).join(" / ").replaceAll("-"," ")}</span>
- <form className="global-search" action="/search"><Search size={16}/><input type="search" name="q" minLength={2} placeholder="Search records" aria-label="Search workspace" defaultValue={base==="search"?params.q:""}/></form>
- <div className="row"><Link className="icon" href="/notifications" aria-label={unread+" unread notifications"}><Bell/>{unread||null}</Link>
- <Link className="avatar" title={member.displayName} href="/profile">{member.displayName.slice(0,1)}</Link><SignOut/></div></header>
- <main className="stack">{params.saved&&<div role="status" className="notice">Changes saved.</div>}{content}</main></div>
- </div>
+async function Workspace(props: PageProps<"/[...slug]">) {
+  const { slug } = await props.params;
+  const raw = await props.searchParams;
+  const params: Params = {};
+  for (const [key, value] of Object.entries(raw)) if (typeof value === "string") params[key] = value;
+  const member = await requireMember();
+  const { organizationId } = member;
+  const db = getDb();
+  const unread = await db.notification.count({
+    where: { organizationId, recipientId: member.id, readAt: null },
+  });
+  const [base, section, item] = slug;
+  const quick = ["prospects", "leads", "activities", "followups", "quotes"].filter(
+    (k) => can(member, k + ".view") && can(member, k + ".create"),
+  );
+  let content;
+  if (base === "403")
+    content = (
+      <Card title="Access denied">
+        <p>Your role does not include access to this page.</p>
+        <Link href="/dashboard">Back to dashboard</Link>
+      </Card>
+    );
+  else if (base === "dashboard") {
+    content = <Dashboard member={member} params={params} />;
+  } else if (
+    ["approvals", "reports", "collections"].includes(base) ||
+    (base === "performance" && (!section || section === "employees"))
+  ) {
+    content = <Analytics member={member} slug={slug} params={params} />;
+  } else if (base === "search") {
+    const q = params.q?.trim().slice(0, 100) || "";
+    const results =
+      q.length < 2
+        ? []
+        : await db.workRecord.findMany({
+            where: {
+              AND: [
+                visible(member),
+                {
+                  OR: [
+                    { title: { contains: q, mode: "insensitive" } },
+                    { number: { contains: q, mode: "insensitive" } },
+                  ],
+                },
+              ],
+            },
+            take: 50,
+            orderBy: { updatedAt: "desc" },
+          });
+    content = (
+      <>
+        <Heading title="Search" />
+        <Card
+          title={q.length < 2 ? "Enter two or more characters" : results.length + " matching records"}
+        >
+          {results.map((r) => (
+            <RecordLink row={r} key={r.id} />
+          ))}
+        </Card>
+      </>
+    );
+  } else if (
+    ["admin", "profile", "notifications"].includes(base) &&
+    !(base === "admin" && ["templates", "policies"].includes(section))
+  ) {
+    if (item && item !== "new" && !/^[0-9a-f-]{36}$/.test(item)) notFound();
+    content = <Admin member={member} slug={slug} params={params} />;
+  } else content = <Records member={member} slug={slug} params={params} />;
+  return (
+    <div className={"workspace " + (member.preferences?.theme || "system")}>
+      <Navigation member={member} path={"/" + slug.join("/")} />
+      <div className="work">
+        <header>
+          <span className="crumb">
+            {slug
+              .filter((s) => s.length < 32)
+              .join(" / ")
+              .replaceAll("-", " ")}
+          </span>
+          <form className="global-search" action="/search">
+            <Search size={16} />
+            <input
+              type="search"
+              name="q"
+              minLength={2}
+              placeholder="Search"
+              aria-label="Search workspace"
+              defaultValue={base === "search" ? params.q : ""}
+            />
+          </form>
+          <div className="row">
+            {quick.length > 0 && (
+              <details className="quick">
+                <summary title="Quick create" aria-label="Quick create" className="icon">
+                  <Plus size={18} />
+                </summary>
+                <div>
+                  {quick.map((k) => (
+                    <Link key={k} href={recordPath(k, "new")}>
+                      New {modules[k].singular}
+                    </Link>
+                  ))}
+                </div>
+              </details>
+            )}
+            <Link className="icon" href="/notifications" aria-label={unread + " unread notifications"}>
+              <Bell />
+              {unread || null}
+            </Link>
+            <Link className="avatar" title={member.displayName} href="/profile">
+              {member.displayName.slice(0, 1)}
+            </Link>
+            <SignOut />
+          </div>
+        </header>
+        <main className="stack">
+          {params.saved && (
+            <div role="status" className="notice">
+              Changes saved.
+            </div>
+          )}
+          {content}
+        </main>
+      </div>
+    </div>
+  );
 }
-export default function Page(props:PageProps<"/[...slug]">){return <Suspense fallback={<main className="empty" aria-busy="true">Opening workspace…</main>}><Workspace {...props}/></Suspense>}
+export default function Page(props: PageProps<"/[...slug]">) {
+  return (
+    <Suspense
+      fallback={
+        <main className="empty" aria-busy="true">
+          Opening workspace…
+        </main>
+      }
+    >
+      <Workspace {...props} />
+    </Suspense>
+  );
+}

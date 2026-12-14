@@ -1,47 +1,187 @@
 "use client";
 import Link from "next/link";
-import {startTransition,useActionState,useEffect, useRef,useState,type ReactNode} from "react";
-import {PanelLeft,Menu,X,LogOut,Printer,LoaderCircle,Check} from "lucide-react";
-import {post} from "../(auth)/form";
-import {mutate} from "./mutate";
-export function Sidebar({children}:{children:ReactNode}){
- const [open,setOpen]=useState(false);
- const [collapsed,setCollapsed]=useState(false);
- return <><button type="button" aria-label="Open navigation" className="mobile icon" onClick={()=>setOpen(true)}><Menu/></button>
- {open&&<button aria-label="Dismiss navigation" className="shade" onClick={()=>setOpen(false)}/>}
- <aside className={(open?"open ":"")+(collapsed?"collapsed":"")}>
- <button aria-label="Close navigation" className="mobile icon" onClick={()=>setOpen(false)}><X/></button>
- {children}<button className="collapse-link" onClick={()=>setCollapsed(!collapsed)} aria-label="Toggle navigation"><PanelLeft/><span>{collapsed?"Expand":"Collapse"}</span></button></aside></>
+import { startTransition, useActionState, useEffect, useRef, useState, type ReactNode } from "react";
+import { PanelLeft, Menu, X, LogOut, Printer, LoaderCircle, Check } from "lucide-react";
+import { post } from "../(auth)/form";
+import { mutate } from "./mutate";
+export function Sidebar({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Open navigation"
+        className="mobile icon"
+        onClick={() => setOpen(true)}
+      >
+        <Menu />
+      </button>
+      {open && (
+        <button aria-label="Dismiss navigation" className="shade" onClick={() => setOpen(false)} />
+      )}
+      <aside
+        className={(open ? "open " : "") + (collapsed && !open ? "collapsed" : "")}
+        onClick={(event) => {
+          if (event.target instanceof Element && event.target.closest("a")) setOpen(false);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setOpen(false);
+        }}
+      >
+        <button aria-label="Close navigation" className="mobile icon" onClick={() => setOpen(false)}>
+          <X />
+        </button>
+        {children}
+        <button
+          className="collapse-link"
+          onClick={() => setCollapsed(!collapsed)}
+          aria-label="Toggle navigation"
+        >
+          <PanelLeft />
+          <span>{collapsed ? "Expand" : "Collapse"}</span>
+        </button>
+      </aside>
+    </>
+  );
 }
-export function SignOut(){const [error,setError]=useState(false);return <button className="icon" title="Sign out" aria-label="Sign out" onClick={async()=>{try{await post("/api/auth/sign-out",{});location.replace("/login")}catch{setError(true)}}}>{error?"Retry":<LogOut/>}</button>}
-export function Print(){return <button className="secondary no-print" onClick={()=>window.print()}><Printer/>Print or save PDF</button>}
-export function Form({action,children,label="Save",back,confirm,id,version}:{action:string;children?:ReactNode;label?:string;back?:string;confirm?:string;id?:string;version?:number}){
- const [state,submit,busy]=useActionState(mutate,{error:""});
- const [key]=useState(()=>globalThis.crypto.randomUUID());
- const dirty=useRef(false);
- useEffect(()=>{
- function leave(event:BeforeUnloadEvent){if(dirty.current&&!busy){event.preventDefault();event.returnValue=true;}}
- window.addEventListener("beforeunload",leave);
- return ()=>window.removeEventListener("beforeunload",leave);
- },[busy]);
- return <form className="stack" onChange={()=>{dirty.current=true}} onSubmit={e=>{
- e.preventDefault();
- if(busy||(confirm&&!window.confirm(confirm)))return;
- const data=new FormData(e.currentTarget);
- startTransition(()=>submit(data));
- }}>
- <input type="hidden" name="action" value={action}/><input type="hidden" name="request" value={key} suppressHydrationWarning/>
- {id&&<input type="hidden" name="id" value={id}/>}{version!==undefined&&<input type="hidden" name="version" value={version}/>}
- {children}
- {state.error&&<p className="error" role="alert">{state.error}</p>}
- <div className="row"><button disabled={busy} className={confirm?"danger":"primary"}>{busy?<LoaderCircle className="spin"/>:<Check/>}{label}</button>{back&&<Link className="secondary" href={back}>Cancel</Link>}</div>
- </form>
+export function SignOut() {
+  const [error, setError] = useState(false);
+  return (
+    <button
+      className="icon"
+      title="Sign out"
+      aria-label="Sign out"
+      onClick={async () => {
+        try {
+          await post("/api/auth/sign-out", {});
+          location.replace("/login");
+        } catch {
+          setError(true);
+        }
+      }}
+    >
+      {error ? "Retry" : <LogOut />}
+    </button>
+  );
 }
-export function PasswordChange(){
- const [message,setMessage]=useState("");
- return <form className="stack" onSubmit={async event=>{
- event.preventDefault();const fields=new FormData(event.currentTarget);
- if(fields.get("newPassword")!==fields.get("confirm"))return setMessage("Passwords must match.");
- try{await post("/api/auth/change-password",{currentPassword:fields.get("password"),newPassword:fields.get("newPassword"),revokeOtherSessions:true});setMessage("Password changed. Other sessions have ended.");}catch{setMessage("Could not change password. Check your current password.")}
- }}><label>Current password<input type="password" name="password" autoComplete="current-password" required/></label><label>New password<input name="newPassword" type="password" minLength={12} autoComplete="new-password" required/></label><label>Confirm password<input type="password" name="confirm" autoComplete="new-password" required/></label><button className="primary">Change password</button><p role="status">{message}</p></form>
+export function Print() {
+  return (
+    <button className="secondary no-print" onClick={() => window.print()}>
+      <Printer />
+      Print or save PDF
+    </button>
+  );
+}
+export function Form({
+  action,
+  children,
+  label = "Save",
+  back,
+  confirm,
+  id,
+  version,
+}: {
+  action: string;
+  children?: ReactNode;
+  label?: string;
+  back?: string;
+  confirm?: string;
+  id?: string;
+  version?: number;
+}) {
+  const [state, submit, busy] = useActionState(mutate, { error: "" });
+  const submission = useRef<{ version?: number; id?: string; key: string } | null>(null);
+  const dirty = useRef(false);
+  useEffect(() => {
+    function leave(event: BeforeUnloadEvent) {
+      if (dirty.current && !busy) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    }
+    window.addEventListener("beforeunload", leave);
+    return () => window.removeEventListener("beforeunload", leave);
+  }, [busy]);
+  return (
+    <form
+      className="stack"
+      onChange={() => {
+        dirty.current = true;
+      }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (busy || (confirm && !window.confirm(confirm))) return;
+        const data = new FormData(e.currentTarget);
+        if (
+          !submission.current ||
+          submission.current.version !== version ||
+          submission.current.id !== id
+        )
+          submission.current = { version, id, key: globalThis.crypto.randomUUID() };
+        data.set("request", submission.current.key);
+        startTransition(() => submit(data));
+      }}
+    >
+      <input type="hidden" name="action" value={action} />
+      {id && <input type="hidden" name="id" value={id} />}
+      {version !== undefined && <input type="hidden" name="version" value={version} />}
+      {children}
+      {state.error && (
+        <p className="error" role="alert">
+          {state.error}
+        </p>
+      )}
+      <div className="row">
+        <button disabled={busy} className={confirm ? "danger" : "primary"}>
+          {busy ? <LoaderCircle className="spin" /> : <Check />}
+          {label}
+        </button>
+        {back && (
+          <Link className="secondary" href={back}>
+            Cancel
+          </Link>
+        )}
+      </div>
+    </form>
+  );
+}
+export function PasswordChange() {
+  const [message, setMessage] = useState("");
+  return (
+    <form
+      className="stack"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const fields = new FormData(event.currentTarget);
+        if (fields.get("newPassword") !== fields.get("confirm"))
+          return setMessage("Passwords must match.");
+        try {
+          await post("/api/auth/change-password", {
+            currentPassword: fields.get("password"),
+            newPassword: fields.get("newPassword"),
+            revokeOtherSessions: true,
+          });
+          setMessage("Password changed. Other sessions have ended.");
+        } catch {
+          setMessage("Could not change password. Check your current password.");
+        }
+      }}
+    >
+      <label>
+        Current password
+        <input type="password" name="password" autoComplete="current-password" required />
+      </label>
+      <label>
+        New password
+        <input name="newPassword" type="password" minLength={12} autoComplete="new-password" required />
+      </label>
+      <label>
+        Confirm password
+        <input type="password" name="confirm" autoComplete="new-password" required />
+      </label>
+      <button className="primary">Change password</button>
+      <p role="status">{message}</p>
+    </form>
+  );
 }

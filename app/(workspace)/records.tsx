@@ -1,132 +1,645 @@
 import Link from "next/link";
-import {notFound,redirect} from "next/navigation";
-import {Temporal} from "@js-temporal/polyfill";
-import {getDb} from "@/lib/db";
-import {can,orgAccess,type Member} from "@/lib/access";
-import {ImportCustomers} from "./import";
-import {modules,recordPath,editable,requiredReason} from "@/lib/modules";
-import {scope,visible,localTime,type Values} from "@/lib/records";
-import type {WorkRecord, Prisma} from "@/lib/generated/prisma/client";
-import {Card,Field,Table,Heading,Filter,Badge,Pager,skip,pageSize,date,type Params} from "./shared";
-import {Form} from "./controls";
-import {Document,ExtraFields,ProjectTasks} from "./commercial";
+import { notFound, redirect } from "next/navigation";
+import { Temporal } from "@js-temporal/polyfill";
+import { getDb } from "@/lib/db";
+import { can, orgAccess, type Member } from "@/lib/access";
+import { ImportCustomers } from "./import";
+import { modules, recordPath, editable, requiredReason } from "@/lib/modules";
+import { scope, visible, localTime, assignable, type Values } from "@/lib/records";
+import type { WorkRecord, Prisma } from "@/lib/generated/prisma/client";
+import {
+  Card,
+  Field,
+  Table,
+  Heading,
+  Filter,
+  Badge,
+  Pager,
+  skip,
+  pageSize,
+  date,
+  type Params,
+} from "./shared";
+import { Form } from "./controls";
+import { Document, ExtraFields, ProjectTasks } from "./commercial";
+import { Conversation } from "./conversation";
 
-const label=(s:string)=>s.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase());
-export const money=(n:unknown)=>n==null?"—":"LKR "+Number(String(n)).toLocaleString("en-LK",{minimumFractionDigits:2,maximumFractionDigits:2});
-export function RecordLink({row}:{row:WorkRecord}){return <Link href={recordPath(row.kind,row.id)}>{row.number} · {row.title}</Link>}
-function FollowFields(){return <details><summary>Schedule a follow-up</summary><div className="grid2"><Field name="nextSubject" label="Subject"/><Field name="nextDue" label="Due date and time" type="datetime-local"/></div></details>}
-type View={member:Member;kind:string;params:Params};
-export async function Choices({member,kinds,name="sourceId",value,required=true,title}:{member:Member;kinds:string[];name?:string;value?:string;required?:boolean;title:string}){
- const rows=await getDb().workRecord.findMany({where:{...visible(member,kinds),status:{notIn:["archived","cancelled","retired","void"]}},orderBy:{updatedAt:"desc"},take:250});
- return <Field name={name} label={title} value={value} required={required} options={rows.map(r=>[r.id,r.number+" · "+r.title])}/>;
+const label = (s: string) => s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+import {money} from "@/lib/pricing";
+const derivedLabels:Values={actual:"Actual",attainment:"Attainment",basis:"Eligible amount",policy:"Policy",decidedBy:"Reviewed by",decidedAt:"Review date",priceLists:"Price lists",packageNumber:"Package",invoiceNumber:"Invoice",acceptedEvidence:"Acceptance evidence",sentEvidence:"Delivery evidence",closedEvidence:"Sign-off",paidEvidence:"Payout evidence",reconciledEvidence:"Reconciliation",handed_overEvidence:"Handover"};
+export function RecordLink({ row }: { row: WorkRecord }) {
+  return (
+    <Link href={recordPath(row.kind, row.id)}>
+      {row.number} · {row.title}
+    </Link>
+  );
 }
-async function Editor({member,kind,params,row}:{row?:WorkRecord}&View){
- if(!can(member,kind+(row?".update":".create")))redirect("/403");
- const mod=modules[kind];
- if(mod.manual===false||row&&!editable(kind,row.status))notFound();
- const values={...(row?.fields??{})} as Values;
- const templateType=({projects:"project checklist",quotes:"quote terms",invoices:"invoice terms"} as Values)[kind];
- const templates=!row&&templateType?await getDb().workRecord.findMany({where:{organizationId:member.organizationId,kind:"templates",status:"published",fields:{path:["type"],equals:templateType}},take:50}):[];
- const template=templates.find(t=>t.id===params.template);
- if(template)values[kind==="projects"?"tasks":"terms"]=(template.fields as Values).body;
- return <><Heading title={(row?"Edit ":"New ")+mod.singular}/><Card><Form action="save" back={recordPath(kind,row?.id)} id={row?.id} version={row?.version}>
- <input type="hidden" name="kind" value={kind}/>
- {templates.length>0&&<div className="row">Start from a template {templates.map(t=><Link key={t.id} href={"?template="+t.id+(params.source?"&source="+encodeURIComponent(params.source):"")}>{t.title}</Link>)}</div>}
- <div className="grid2"><Field name="title" label={kind==="customers"?"Display name":kind==="prospects"?"Person or company":kind==="leads"?"Opportunity":"Title"} value={row?.title} required/>
- {!row&&mod.sources&&<Choices member={member} kinds={mod.sources} value={params.source} title={mod.sources.length===1?label(modules[mod.sources[0]].singular):"Related record"}/>}
- {mod.fields.map(f=><Field key={f.name} {...f} options={f.options?.map(v=>[v,label(v)])} value={values[f.name]??f.options?.[0]}/>)}
- {["customers","prospects"].includes(kind)&&<Field name="reason" label="Reason to keep a possible duplicate"/>}
- </div>
- <ExtraFields member={member} kind={kind} row={row}/>
- {["prospects","leads","activities"].includes(kind)&&can(member,"followups.create")&&<FollowFields/>}
- <p>Times use {member.organization.timezone}.</p>
- {!row&&<label className="check"><input type="checkbox" name="again"/>Create another after saving</label>}
- </Form></Card></>
+function FollowFields() {
+  return (
+    <details>
+      <summary>Schedule a follow-up</summary>
+      <div className="grid2">
+        <Field name="nextSubject" label="Subject" />
+        <Field name="nextDue" label="Due date and time" type="datetime-local" />
+      </div>
+    </details>
+  );
 }
-function Transition({member,row,next}:{member:Member;row:WorkRecord;next:string}){
- const convert=next==="converted";
- const complete=row.kind==="followups"&&next==="completed";
- const title=convert?"Convert to lead":next==="open"?"Reopen":next==="sent"?"Record external delivery":next==="generate"?"Generate renewal":label(next);
- return <details key={next}><summary>{title}</summary><Form action="transition" id={row.id} version={row.version} label={title} confirm={requiredReason.includes(next)?"Confirm "+title.toLowerCase()+"?":undefined}>
- <input type="hidden" name="kind" value={row.kind}/><input type="hidden" name="next" value={next}/>
- {requiredReason.includes(next)&&<Field name="reason" label="Reason" required/>}
- {["sent","accepted","closed","paid","handed_over","reconciled"].includes(next)&&<Field name="evidence" label="Name, date and evidence reference" required/>}
- {convert&&<><Choices kinds={["customers"]} title="Existing customer (leave blank to create one)" member={member} name="customerId" required={false}/><Field name="title" label="Opportunity" value={row.title} required/><Field name="amount" type="number" label="Estimated value (LKR)" value={row.amount?.toString()} required/></>}
- {complete&&<><Field name="outcome" label="Outcome" required/><FollowFields/></>}
- {next==="reschedule"&&<Field name="due" type="datetime-local" label="New due date and time" required/>}
- </Form></details>;
+type View = { member: Member; kind: string; params: Params };
+export async function Choices({
+  member,
+  kinds,
+  name = "sourceId",
+  value,
+  required = true,
+  title,
+}: {
+  member: Member;
+  kinds: string[];
+  name?: string;
+  value?: string;
+  required?: boolean;
+  title: string;
+}) {
+  const rows = await getDb().workRecord.findMany({
+    where: {
+      ...visible(member, kinds),
+      status: { notIn: ["archived", "cancelled", "retired", "void"] },
+    },
+    orderBy: { updatedAt: "desc" },
+    take: 250,
+  });
+  return (
+    <Field
+      name={name}
+      label={title}
+      value={value}
+      required={required}
+      options={rows.map((r) => [r.id, r.number + " · " + r.title])}
+    />
+  );
 }
-async function Detail({member,kind,row}:{member:Member;kind:string;row:WorkRecord}){
- const db=getDb();
- const mod=modules[kind];
- const values=row.fields as Values;
- const links=await db.workRecord.findMany({where:{AND:[visible(member),{OR:[{id:{in:[row.sourceId,row.customerId].filter((v):v is string=>!!v)}},{sourceId:row.id},{customerId:row.id}]}]},orderBy:{createdAt:"desc"},take:50});
- const events=await db.recordEvent.findMany({where:{organizationId:member.organizationId,recordId:row.id},include:{actor:{select:{displayName:true}}},orderBy:{version:"desc"},take:50});
- const edit=await db.workRecord.count({where:{...scope(member,kind,"update"),id:row.id}});
- const states=mod.states[row.status]??[];
- const next=(kind==="followups"&&editable(kind,row.status)?[...states,"reschedule"]:states).filter(s=>!["approved","rejected"].includes(s)||can(member,kind+".approve"));
- return <><Link href={recordPath(kind)}>← {mod.label}</Link><Heading title={row.title}><Badge status={row.status}/>{!!edit&&editable(kind,row.status)&&<Link href={recordPath(kind,row.id)+"/edit"} className="secondary">Edit</Link>}</Heading>
- <div className="row">{Object.entries(modules).filter(([key,m])=>m.sources?.includes(kind)&&m.manual!==false&&can(member,key+".create")).map(([key,m])=><Link className="secondary" key={key} href={recordPath(key,"new")+"?source="+row.id}>New {m.singular}</Link>)}</div>
- <div className="detail"><Card title={row.number}><dl>{mod.fields.filter(f=>values[f.name]).map(f=><div key={f.name}><dt>{f.label}</dt><dd>{values[f.name]}</dd></div>)}{row.amount!==null&&<div><dt>Value</dt><dd>{money(row.amount)}</dd></div>}<div><dt>Created</dt><dd>{date(row.createdAt,member.organization.timezone)}</dd></div></dl></Card>
- <div className="stack">{!!edit&&next.length>0&&<Card title="Actions">{next.map(s=><Transition key={s} row={row} member={member} next={s}/>)}</Card>}
- <Card title="Linked records">{links.length===0?<p>No links yet.</p>:links.map(r=><RecordLink row={r} key={r.id}/>)}</Card></div></div>
- {kind==="projects"&&row.status==="active"&&!!edit&&<ProjectTasks row={row}/>}
- <Document row={row} member={member}/>
- <Card title="Timeline">{events.map(e=><div key={e.id} className="between"><span>{e.actor.displayName} · {label(e.action.split(".").at(-1)!)} {e.reason&&" · "+e.reason}</span><small>{date(e.occurredAt,member.organization.timezone)}</small></div>)}</Card></>
+async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View) {
+  if (!can(member, kind + (row ? ".update" : ".create"))) redirect("/403");
+  const mod = modules[kind];
+  if (mod.manual === false || (row && !editable(kind, row.status))) notFound();
+  const values = { ...((row?.fields ?? {}) as Values) };
+  const templateType = (
+    { projects: "project checklist", quotes: "quote terms", invoices: "invoice terms" } as Values
+  )[kind];
+  const templates =
+    !row && templateType
+      ? await getDb().workRecord.findMany({
+          where: {
+            organizationId: member.organizationId,
+            kind: "templates",
+            status: "published",
+            fields: { path: ["type"], equals: templateType },
+          },
+          take: 50,
+        })
+      : [];
+  const template = templates.find((t) => t.id === params.template);
+  if (template) values[kind === "projects" ? "tasks" : "terms"] = (template.fields as Values).body;
+  return (
+    <>
+      <Heading title={(row ? "Edit " : "New ") + mod.singular} />
+      <Card>
+        <Form
+          key={[params.entry, params.source, params.template].join("-")}
+          action="save"
+          back={recordPath(kind, row?.id)}
+          id={row?.id}
+          version={row?.version}
+        >
+          <input type="hidden" name="kind" value={kind} />
+          {templates.length > 0 && (
+            <div className="row">
+              Start from a template{" "}
+              {templates.map((t) => (
+                <Link
+                  key={t.id}
+                  href={
+                    "?template=" +
+                    t.id +
+                    (params.source ? "&source=" + encodeURIComponent(params.source) : "")
+                  }
+                >
+                  {t.title}
+                </Link>
+              ))}
+            </div>
+          )}
+          <div className="grid2">
+            <Field
+              name="title"
+              label={
+                kind === "customers"
+                  ? "Display name"
+                  : kind === "prospects"
+                    ? "Person or company"
+                    : kind === "leads"
+                      ? "Opportunity"
+                      : "Title"
+              }
+              value={row?.title}
+              required
+            />
+            {!row &&
+              mod.sources &&
+              (kind === "invoices" && params.source ? (
+                <input type="hidden" name="sourceId" value={params.source} />
+              ) : (
+                <Choices
+                  member={member}
+                  kinds={mod.sources}
+                  value={params.source}
+                  title={
+                    mod.sources.length === 1 ? label(modules[mod.sources[0]].singular) : "Related record"
+                  }
+                />
+              ))}
+            {mod.fields.map((f) => (
+              <Field
+                key={f.name}
+                {...f}
+                options={f.options?.map((v) => [v, label(v)])}
+                value={values[f.name] ?? f.options?.[0]}
+              />
+            ))}
+            {["customers", "prospects"].includes(kind) && (
+              <Field name="reason" label="Reason to keep a possible duplicate" />
+            )}
+          </div>
+          <ExtraFields member={member} kind={kind} row={row} sourceId={params.source} />
+          {["prospects", "leads", "activities"].includes(kind) && can(member, "followups.create") && (
+            <FollowFields />
+          )}
+          <p>Times use {member.organization.timezone}.</p>
+          {!row && (
+            <label className="check">
+              <input type="checkbox" name="again" />
+              Create another after saving
+            </label>
+          )}
+        </Form>
+      </Card>
+    </>
+  );
 }
-export function filters({member,kind,params}:View):Prisma.WorkRecordWhereInput{
- const q=params.q?.trim().slice(0,128);
- const search=q?{OR:[{title:{contains:q,mode:"insensitive" as const}},{number:{contains:q,mode:"insensitive" as const}}]}:{};
- return {AND:[scope(member,kind),search],status:params.status||undefined,ownerId:params.mine?member.id:undefined};
+function Transition({ member, row, next }: { member: Member; row: WorkRecord; next: string }) {
+  const convert = next === "converted";
+  const complete = row.kind === "followups" && next === "completed";
+  const title = convert
+    ? "Convert to lead"
+    : next === "open"
+      ? "Reopen"
+      : next === "sent"
+        ? "Record external delivery"
+        : next === "generate"
+          ? "Generate renewal"
+          : label(next);
+  return (
+    <details key={next}>
+      <summary>{title}</summary>
+      <Form
+        action="transition"
+        id={row.id}
+        version={row.version}
+        label={title}
+        confirm={requiredReason.includes(next) ? "Confirm " + title.toLowerCase() + "?" : undefined}
+      >
+        <input type="hidden" name="kind" value={row.kind} />
+        <input type="hidden" name="next" value={next} />
+        {requiredReason.includes(next) && <Field name="reason" label="Reason" required />}
+        {["sent", "accepted", "closed", "paid", "handed_over", "reconciled"].includes(next) && (
+          <Field name="evidence" label="Name, date and evidence reference" required />
+        )}
+        {convert && (
+          <>
+            <Choices
+              kinds={["customers"]}
+              title="Existing customer (leave blank to create one)"
+              member={member}
+              name="customerId"
+              required={false}
+            />
+            <Field name="title" label="Opportunity" value={row.title} required />
+            <Field
+              name="amount"
+              type="number"
+              label="Estimated value (LKR)"
+              value={row.amount?.toString()}
+              required
+            />
+          </>
+        )}
+        {complete && (
+          <>
+            <Field name="outcome" label="Outcome" required />
+            <FollowFields />
+          </>
+        )}
+        {next === "reschedule" && (
+          <Field name="due" type="datetime-local" label="New due date and time" required />
+        )}
+      </Form>
+    </details>
+  );
 }
-async function List({member,kind,params,mode}:View&{mode?:string}){
- const mod=modules[kind];
- const db=getDb();
- const where=filters({member,kind,params});
- const zone=member.organization.timezone;
- const calendar=mode==="calendar";
- if(calendar){
- const month=Temporal.PlainDate.from((params.month||Temporal.Now.plainDateISO(zone).toString().slice(0,7))+"-01");
- where.dueAt={gte:localTime(month.toString(),zone),lt:localTime(month.add({months:1}).toString(),zone)};
- }
- const statuses=Array.from(new Set([mod.initial,...Object.keys(mod.states),...Object.values(mod.states).flat(),...(kind==="leads"?["won"]:[])]));
- const board=mode==="board"||mode==="pipeline";
- const sort=params.sort==="title"?{title:"asc" as const}:calendar?{dueAt:"asc" as const}:{createdAt:"desc" as const};
- const [total,rows,groups]=await Promise.all([db.workRecord.count({where}),db.workRecord.findMany({where,include:{owner:{select:{displayName:true}}},take:pageSize(params),skip:skip(params),orderBy:[sort,{id:"asc"}]}),db.workRecord.groupBy({by:["status"],where,_count:true,_sum:{amount:true}})]);
- const other=({leads:"sales/pipeline",projects:"projects/board",followups:"followups/calendar",renewals:"renewals/calendar"} as Values)[kind];
- return <><Heading title={board?kind==="leads"?"Sales pipeline":"Project board":calendar?mod.label+" calendar":mod.label} create={can(member,kind+".create")&&mod.manual!==false?[recordPath(kind,"new"),"New "+mod.singular]:undefined}>
- {kind==="customers"&&orgAccess(member,"customers.create")&&<Link href="/customers/import" className="secondary">Import CSV</Link>}
- {other&&<Link href={mode?recordPath(kind):"/"+other} className="secondary">{mode?"List":label(other.split("/").at(-1)!)}</Link>}
- </Heading>
- {kind==="customers"&&params.imported&&<p className="notice">Imported {params.imported} customers. Skipped {params.skipped} duplicates.</p>}
- <Card><Filter params={params}>
- <select name="status" aria-label="Status" defaultValue={params.status}><option value="">All statuses</option>{statuses.map(s=><option value={s} key={s}>{label(s)}</option>)}</select>
- <select name="sort" aria-label="Sort" defaultValue={params.sort}><option value="">Newest</option><option value="title">Name</option></select>
- <select name="size" aria-label="Rows per page" defaultValue={params.size}>{[25,50,100].map(s=><option key={s}>{s}</option>)}</select>
- {calendar&&<input name="month" type="month" aria-label="Month" defaultValue={params.month??Temporal.Now.plainDateISO(zone).toString().slice(0,7)}/>}
- <label className="check"><input type="checkbox" name="mine" defaultChecked={!!params.mine}/>Mine</label>
- </Filter>
- {board?<div className="board">{statuses.map(s=><div key={s}><h3>{label(s)} · {groups.find(g=>g.status===s)?._count??0}</h3>{rows.filter(r=>r.status===s).map(r=><Card key={r.id}><RecordLink row={r}/><p>{r.owner.displayName} · {money(r.amount)}</p></Card>)}</div>)}</div>:<>
- <div className="row">{groups.map(g=><span className="badge" key={g.status}>{label(g.status)} · {g._count} {mod.money&&money(g._sum.amount)}</span>)}</div>
- <Table columns={["Record","Status","Owner",...(mod.money?["Value"]:[]),"Due","Created"]} rows={rows.map(r=>[<RecordLink key={r.id} row={r}/>,<Badge key={r.id} status={kind==="followups"&&r.dueAt&&r.dueAt<new Date()&&editable(kind,r.status)?"overdue":r.status}/>,r.owner.displayName,...(mod.money?[money(r.amount)]:[]),date(r.dueAt,zone),date(r.createdAt,zone)])}/></>}
- <Pager total={total} params={params}/></Card></>
+async function Detail({ member, kind, row }: { member: Member; kind: string; row: WorkRecord }) {
+  const db = getDb();
+  const mod = modules[kind];
+  const values = row.fields as Values;
+  const links = await db.workRecord.findMany({
+    where: {
+      AND: [
+        visible(member),
+        {
+          OR: [
+            { id: { in: [row.sourceId, row.customerId].filter((v): v is string => !!v) } },
+            { sourceId: row.id },
+            { customerId: row.id },
+          ],
+        },
+      ],
+    },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+  const events = await db.recordEvent.findMany({
+    where: { organizationId: member.organizationId, recordId: row.id },
+    include: { actor: { select: { displayName: true } } },
+    orderBy: { version: "desc" },
+    take: 50,
+  });
+  const edit = await db.workRecord.count({ where: { ...scope(member, kind, "update"), id: row.id } });
+  const states = mod.states[row.status] ?? [];
+  const colleagues =
+    assignable.includes(kind) &&
+    orgAccess(member, kind + ".update") &&
+    states.length &&
+    ![
+      "archived",
+      "void",
+      "cancelled",
+      "lost",
+      "won",
+      "converted",
+      "completed",
+      "closed",
+      "renewed",
+      "declined",
+    ].includes(row.status)
+      ? await db.user.findMany({
+          where: {
+            organizationId: member.organizationId,
+            primaryBranchId: row.branchId,
+            status: "active",
+            id: { not: row.ownerId },
+          },
+          select: { id: true, displayName: true },
+          orderBy: { displayName: "asc" },
+        })
+      : [];
+  const approve =
+    states.some((s) => ["approved", "rejected"].includes(s)) &&
+    (await db.workRecord.count({ where: { ...scope(member, kind, "approve"), id: row.id } }));
+  const next = (
+    kind === "followups" && editable(kind, row.status) ? [...states, "reschedule"] : states
+  ).filter((s) => {
+    if (["approved", "rejected"].includes(s))
+      return !!approve && values.requester !== member.id && row.createdBy !== member.id;
+    if (s === "acknowledged") return row.ownerId === member.id && edit;
+    if (kind === "evaluations" && !orgAccess(member, "evaluations.update")) return false;
+    return edit;
+  });
+  return (
+    <>
+      <Link href={recordPath(kind)}>← {mod.label}</Link>
+      <Heading title={row.title}>
+        <Badge status={row.status} />
+        {!!edit && editable(kind, row.status) && (
+          <Link href={recordPath(kind, row.id) + "/edit"} className="secondary">
+            Edit
+          </Link>
+        )}
+      </Heading>
+      <div className="row">
+        {Object.entries(modules)
+          .filter(
+            ([key, m]) =>
+              m.sources?.includes(kind) && m.manual !== false && can(member, key + ".create"),
+          )
+          .map(([key, m]) => (
+            <Link className="secondary" key={key} href={recordPath(key, "new") + "?source=" + row.id}>
+              New {m.singular}
+            </Link>
+          ))}
+      </div>
+      <div className="detail">
+        <Card title={row.number}>
+          <dl>
+            {mod.fields
+              .filter((f) => values[f.name])
+              .map((f) => (
+                <div key={f.name}>
+                  <dt>{f.label}</dt>
+                  <dd>{values[f.name]}</dd>
+                </div>
+              ))}
+            {row.amount !== null && (
+              <div>
+                <dt>Value</dt>
+                <dd>{money(row.amount)}</dd>
+              </div>
+            )}
+            {Object.entries(derivedLabels).filter(([key])=>values[key]).map(([key,title])=><div key={key}><dt>{title}</dt><dd>{values[key]}</dd></div>)}
+            <div>
+              <dt>Created</dt>
+              <dd>{date(row.createdAt, member.organization.timezone)}</dd>
+            </div>
+          </dl>
+        </Card>
+        <div className="stack">
+          {next.length > 0 && (
+            <Card title="Actions">
+              {next.map((s) => (
+                <Transition key={s} row={row} member={member} next={s} />
+              ))}
+            </Card>
+          )}
+          {colleagues.length > 0 && (
+            <Card>
+              <details>
+                <summary>Change owner</summary>
+                <Form action="assign" id={row.id} version={row.version} label="Assign">
+                  <input type="hidden" name="kind" value={kind} />
+                  <Field
+                    name="ownerId"
+                    label="New owner"
+                    options={colleagues.map((u) => [u.id, u.displayName])}
+                    required
+                  />
+                  <Field name="reason" label="Reason" required />
+                </Form>
+              </details>
+            </Card>
+          )}
+          <Card title="Linked records">
+            {links.length === 0 ? (
+              <p>No links yet.</p>
+            ) : (
+              links.map((r) => <RecordLink row={r} key={r.id} />)
+            )}
+          </Card>
+        </div>
+      </div>
+      {kind === "projects" && row.status === "active" && !!edit && <ProjectTasks row={row} />}
+      <Document row={row} member={member} />
+      <Conversation row={row} write={!!edit} />
+      <Card title="Timeline">
+        {events.map((e) => (
+          <div key={e.id} className="between">
+            <span>
+              {e.actor.displayName} · {label(e.action.split(".").at(-1)!)} {e.reason && " · " + e.reason}
+            </span>
+            <small>{date(e.occurredAt, member.organization.timezone)}</small>
+          </div>
+        ))}
+      </Card>
+    </>
+  );
 }
-export async function Records({member,slug,params}:{member:Member;slug:string[];params:Params}){
- const path=slug.join("/");
- const kind=path==="sales/pipeline"?"leads":Object.keys(modules).sort((a,b)=>modules[b].path.length-modules[a].path.length).find(k=>path===modules[k].path||path.startsWith(modules[k].path+"/"));
- if(!kind)notFound();
- if(!can(member,kind+".view"))redirect("/403");
- const [item,operation,extra]=path==="sales/pipeline"?["pipeline"]:slug.slice(modules[kind].path.split("/").length);
- const view={kind,member,params};
- if(kind==="customers"&&item==="import"&&orgAccess(member,"customers.create"))return <><Heading title="Import customers"/><Card><ImportCustomers/></Card></>;
- if(extra)notFound();
- if(!item||["board","pipeline","calendar"].includes(item))return <List {...view} mode={item}/>;
- if(item==="new")return <Editor {...view}/>;
- if(!/^[a-f0-9-]{36}$/.test(item))notFound();
- const row=await getDb().workRecord.findFirst({where:{...scope(member,kind),id:item}});
- if(!row)notFound();
- if(operation==="edit")return <Editor {...view} row={row}/>;
- if(operation==="preview"&&["quotes","orders","invoices","packages","price-lists","renewals"].includes(kind))return <Document member={member} row={row} preview/>;
- if(operation)notFound();
- return <Detail member={member} kind={kind} row={row}/>
+export function filters({ member, kind, params }: View): Prisma.WorkRecordWhereInput {
+  const q = params.q?.trim().slice(0, 128);
+  const search = q
+    ? {
+        OR: [
+          { title: { contains: q, mode: "insensitive" as const } },
+          { number: { contains: q, mode: "insensitive" as const } },
+        ],
+      }
+    : {};
+  return {
+    AND: [scope(member, kind), search],
+    status: params.status || undefined,
+    ownerId: params.mine ? member.id : undefined,
+  };
+}
+async function List({ member, kind, params, mode }: View & { mode?: string }) {
+  const mod = modules[kind];
+  const db = getDb();
+  const where = filters({ member, kind, params });
+  const zone = member.organization.timezone;
+  const calendar = mode === "calendar";
+  if (calendar) {
+    const month = Temporal.PlainDate.from(
+      (params.month || Temporal.Now.plainDateISO(zone).toString().slice(0, 7)) + "-01",
+    );
+    where.dueAt = {
+      gte: localTime(month.toString(), zone),
+      lt: localTime(month.add({ months: 1 }).toString(), zone),
+    };
+  }
+  const statuses = Array.from(
+    new Set([
+      mod.initial,
+      ...Object.keys(mod.states),
+      ...Object.values(mod.states).flat(),
+      ...(kind === "leads" ? ["won"] : []),
+    ]),
+  );
+  const board = mode === "board" || mode === "pipeline";
+  const sort =
+    params.sort === "title"
+      ? { title: "asc" as const }
+      : calendar
+        ? { dueAt: "asc" as const }
+        : { createdAt: "desc" as const };
+  const [total, rows, groups] = await Promise.all([
+    db.workRecord.count({ where }),
+    db.workRecord.findMany({
+      where,
+      include: { owner: { select: { displayName: true } } },
+      take: pageSize(params),
+      skip: skip(params),
+      orderBy: [sort, { id: "asc" }],
+    }),
+    db.workRecord.groupBy({ by: ["status"], where, _count: true, _sum: { amount: true } }),
+  ]);
+  const other = (
+    {
+      leads: "sales/pipeline",
+      projects: "projects/board",
+      followups: "followups/calendar",
+      renewals: "renewals/calendar",
+    } as Values
+  )[kind];
+  return (
+    <>
+      <Heading
+        title={
+          board
+            ? kind === "leads"
+              ? "Sales pipeline"
+              : "Project board"
+            : calendar
+              ? mod.label + " calendar"
+              : mod.label
+        }
+        create={
+          can(member, kind + ".create") && mod.manual !== false
+            ? [recordPath(kind, "new"), "New " + mod.singular]
+            : undefined
+        }
+      >
+        {kind === "customers" && orgAccess(member, "customers.create") && (
+          <Link href="/customers/import" className="secondary">
+            Import CSV
+          </Link>
+        )}
+        {other && (
+          <Link href={mode ? recordPath(kind) : "/" + other} className="secondary">
+            {mode ? "List" : label(other.split("/").at(-1)!)}
+          </Link>
+        )}
+      </Heading>
+      {kind === "customers" && params.imported && (
+        <p className="notice">
+          Imported {params.imported} customers. Skipped {params.skipped} duplicates.
+        </p>
+      )}
+      <Card>
+        <Filter params={params}>
+          <select name="status" aria-label="Status" defaultValue={params.status}>
+            <option value="">All statuses</option>
+            {statuses.map((s) => (
+              <option value={s} key={s}>
+                {label(s)}
+              </option>
+            ))}
+          </select>
+          <select name="sort" aria-label="Sort" defaultValue={params.sort}>
+            <option value="">Newest</option>
+            <option value="title">Name</option>
+          </select>
+          <select name="size" aria-label="Rows per page" defaultValue={params.size}>
+            {[25, 50, 100].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+          {calendar && (
+            <input
+              name="month"
+              type="month"
+              aria-label="Month"
+              defaultValue={params.month ?? Temporal.Now.plainDateISO(zone).toString().slice(0, 7)}
+            />
+          )}
+          <label className="check">
+            <input type="checkbox" name="mine" defaultChecked={!!params.mine} />
+            Mine
+          </label>
+        </Filter>
+        {board ? (
+          <div className="board">
+            {statuses.map((s) => (
+              <div key={s}>
+                <h3>
+                  {label(s)} · {groups.find((g) => g.status === s)?._count ?? 0}
+                </h3>
+                {rows
+                  .filter((r) => r.status === s)
+                  .map((r) => (
+                    <Card key={r.id}>
+                      <RecordLink row={r} />
+                      <p>
+                        {r.owner.displayName} · {money(r.amount)}
+                      </p>
+                    </Card>
+                  ))}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <>
+            <div className="row">
+              {groups.map((g) => (
+                <span className="badge" key={g.status}>
+                  {label(g.status)} · {g._count} {mod.money && money(g._sum.amount)}
+                </span>
+              ))}
+            </div>
+            <Table
+              columns={["Record", "Status", "Owner", ...(mod.money ? ["Value"] : []), "Due", "Created"]}
+              rows={rows.map((r) => [
+                <RecordLink key={r.id} row={r} />,
+                <Badge
+                  key={r.id}
+                  status={
+                    kind === "followups" && r.dueAt && r.dueAt < new Date() && editable(kind, r.status)
+                      ? "overdue"
+                      : r.status
+                  }
+                />,
+                r.owner.displayName,
+                ...(mod.money ? [money(r.amount)] : []),
+                date(r.dueAt, zone),
+                date(r.createdAt, zone),
+              ])}
+            />
+          </>
+        )}
+        <Pager total={total} params={params} />
+      </Card>
+    </>
+  );
+}
+export async function Records({
+  member,
+  slug,
+  params,
+}: {
+  member: Member;
+  slug: string[];
+  params: Params;
+}) {
+  const path = slug.join("/");
+  const kind =
+    path === "sales/pipeline"
+      ? "leads"
+      : Object.keys(modules)
+          .sort((a, b) => modules[b].path.length - modules[a].path.length)
+          .find((k) => path === modules[k].path || path.startsWith(modules[k].path + "/"));
+  if (!kind) notFound();
+  if (!can(member, kind + ".view")) redirect("/403");
+  const [item, operation, extra] =
+    path === "sales/pipeline" ? ["pipeline"] : slug.slice(modules[kind].path.split("/").length);
+  const view = { kind, member, params };
+  if (kind === "customers" && item === "import" && orgAccess(member, "customers.create"))
+    return (
+      <>
+        <Heading title="Import customers" />
+        <Card>
+          <ImportCustomers />
+        </Card>
+      </>
+    );
+  if (extra) notFound();
+  if (!item || ["board", "pipeline", "calendar"].includes(item)) return <List {...view} mode={item} />;
+  if (item === "new") return <Editor {...view} />;
+  if (!/^[a-f0-9-]{36}$/.test(item)) notFound();
+  const row = await getDb().workRecord.findFirst({ where: { ...scope(member, kind), id: item } });
+  if (!row) notFound();
+  if (operation === "edit") return <Editor {...view} row={row} />;
+  if (
+    operation === "preview" &&
+    (["quotes", "orders", "invoices", "packages", "price-lists", "renewals","contracts"].includes(kind)||
+     (kind==="payments"&&["posted","reconciled","reversed"].includes(row.status))||
+     (kind==="credit-notes"&&row.status==="issued"))
+  )
+    return <Document member={member} row={row} preview />;
+  if (operation) notFound();
+  return <Detail member={member} kind={kind} row={row} />;
 }

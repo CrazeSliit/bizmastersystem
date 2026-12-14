@@ -1,318 +1,720 @@
 import "server-only";
-import {Temporal} from "@js-temporal/polyfill";
-import {z} from "zod";
-import type {WorkRecord,DocumentLine,Prisma} from "./generated/prisma/client.ts";
-import {modules,recordPath,editable,requiredReason} from "./modules.ts";
-import {check,text,uuid} from "./admin.ts";
-import {orgAccess} from "./permissions.ts";
-import {create,update,localTime,parseFields,scope,sourceFor,target,type Context,type Values,numberFor} from "./records.ts";
-import {Amount,decimal,calculate,anniversary} from "./pricing.ts";
-import type {Tx} from "./identity.ts";
+import { createHash } from "node:crypto";
+import { Temporal } from "@js-temporal/polyfill";
+import { z } from "zod";
+import type { WorkRecord, DocumentLine, Prisma } from "./generated/prisma/client.ts";
+import { modules, recordPath, editable, requiredReason } from "./modules.ts";
+import { check, text, uuid } from "./admin.ts";
+import { orgAccess } from "./permissions.ts";
+import {
+  create,
+  update,
+  localTime,
+  parseFields,
+  scope,
+  sourceFor,
+  target,
+  type Context,
+  type Values,
+  numberFor,
+} from "./records.ts";
+import { Amount, decimal, calculate, anniversary } from "./pricing.ts";
+import { invoiceItems } from "./invoicing.ts";
+import { catalogPrices, validatePublication } from "./catalog.ts";
+import type { Tx } from "./identity.ts";
 
-type Line=Omit<DocumentLine,"id"|"organizationId"|"documentId">;
-const toMoney=(record:WorkRecord)=>new Amount(record.amount?.toString()??"0");
-const fieldsOf=(record:WorkRecord)=>record.fields as Values;
-const total=(values:string[])=>values.reduce((n,v)=>n.add(v),new Amount(0));
-const string=(value:unknown)=>String(value??"");
-function checkedMoney(value:string){
- const n=decimal(value);
- check(n.gt(0)&&n.decimalPlaces()<=2,"Enter a positive amount with up to two decimal places.");
- return n;
-}
-
-async function buildLines(ctx:Context,form:FormData,fields:Values,kind:string){
- const products=form.getAll("product");
- check(products.length&&products.length<=100,"Add at least one product.");
- const entries=[];
- for(const [index,id] of products.entries()){
- const product=await ctx.tx.workRecord.findFirstOrThrow({where:{...scope(ctx.member,"products"),id:uuid.parse(id),status:"published"}});
- const f=fieldsOf(product);
- const quantity=string(form.getAll("quantity")[index]);
- const price=kind==="price-lists"?string(form.getAll("unitPrice")[index]):toMoney(product).toString();
- entries.push({product,f,quantity,price,discount:string(form.getAll("lineDiscount")[index])||"0",percentage:form.getAll("mode")[index]==="percent",taxRate:f.taxRate});
- }
- const {items,...totals}=calculate(entries,fields.discount,fields.advance);
- Object.assign(fields,{subtotal:totals.subtotal,discountTotal:totals.discount,net:totals.net,tax:totals.tax,total:totals.total,advanceDue:totals.advance});
- return entries.map(({product,f,quantity,price,taxRate},i)=>({
- productId:product.id,position:i+1,sku:f.code,description:product.title,unit:f.unit,quantity,price,taxRate:decimal(taxRate).div(100).toFixed(6),projectRequired:f.project==="yes",intervalMonths:f.type==="recurring"?Number(f.months):null,
- discount:items[i].discount,allocated:items[i].allocated,net:items[i].net,tax:items[i].tax,total:items[i].total
- }));
-}
-type NewLine=Omit<Prisma.DocumentLineCreateManyInput,"organizationId"|"documentId"|"id">;
-async function putLines(ctx:Context,row:WorkRecord,lines:NewLine[]){
- if(lines.length)await ctx.tx.documentLine.createMany({data:lines.map(line=>({...line,organizationId:row.organizationId,documentId:row.id}))});
-}
-async function copyLines(tx:Tx,row:WorkRecord):Promise<Line[]>{
- const lines=await tx.documentLine.findMany({where:{organizationId:row.organizationId,documentId:row.id},orderBy:{position:"asc"},omit:{organizationId:true,documentId:true,id:true}});
- return lines;
-}
-export async function balance(tx:Tx,invoice:WorkRecord,asOf=new Date()){
- const where={organizationId:invoice.organizationId,effectiveAt:{lte:asOf}};
- const [credits,posted]=await Promise.all([
- tx.workRecord.aggregate({where:{...where,kind:"credit-notes",sourceId:invoice.id,status:"issued"},_sum:{amount:true}}),
- tx.allocationEvent.aggregate({where:{...where,invoiceId:invoice.id},_sum:{amount:true}})]);
- const paid=new Amount(posted._sum.amount?.toString()??0);
- const credited=new Amount(credits._sum.amount?.toString()??0);
- const due=toMoney(invoice).minus(paid).minus(credited);
- return {paid,credited,due};
+type Line = Omit<DocumentLine, "id" | "organizationId" | "documentId">;
+const toMoney = (record: Pick<WorkRecord, "amount">) => new Amount(record.amount?.toString() ?? "0");
+const fieldsOf = (record: WorkRecord) => record.fields as Values;
+const total = (values: string[]) => values.reduce((n, v) => n.add(v), new Amount(0));
+const string = (value: unknown) => String(value ?? "");
+function checkedMoney(value: string) {
+  const n = decimal(value);
+  check(n.gt(0) && n.decimalPlaces() <= 2, "Enter a positive amount with up to two decimal places.");
+  return n;
 }
 
-async function save(ctx:Context,form:FormData,input:Values){
- const {kind}=input;
- const mod=modules[kind];
- const {tx,member}=ctx;
- const {organizationId,organization}=member;
- const row=input.id?await target(ctx,kind,input):null;
- check(mod.manual!==false&&(!row||editable(kind,row.status)),"This document is locked.");
- const f=parseFields(kind,form);
- const title=text.parse(input.title);
- const dueAt=f.due?localTime(f.due,organization.timezone):null;
- if(f.start&&f.due)check(f.due>f.start,"End date must be after start date.");
- let amount=f.amount??null;
- let ownerId=member.id;
- const source=mod.sources?await sourceFor(ctx,row?{sourceId:row.sourceId!}:input,mod.sources):null;
- check(!source||!["lost","won","cancelled","void","declined","reversed","lapsed"].includes(source.status),"This source is no longer eligible.");
- const customerId=source?.customerId;
- let lines:NewLine[]=[];
- if(kind==="policies"){
- if(f.type==="commission")check(f.rate&&decimal(f.rate).lte(100),"Specify a commission rate between 0 and 100.");
- if(f.type==="renewal")check(f.leadDays&&Number.isInteger(Number(f.leadDays))&&Number(f.leadDays)<=365,"Choose a lead time of up to 365 days.");
- if(f.type==="evaluation"){
- const weights=f.weights?.split(",").map(v=>v.trim())||[];
- check(weights.length===3&&weights.every(v=>/^\d+(\.\d{1,2})?$/.test(v))&&total(weights).eq(100),"Three evaluation weights must total 100.");
- }
- }
- if(kind==="products"){
- check(decimal(f.taxRate).lte(100),"Tax must be between 0 and 100 percent.");
- if(f.type==="recurring")check(Number.isInteger(Number(f.months))&&Number(f.months)>0&&Number(f.months)<=120,"Enter an interval of 1–120 months.");
- }
- if(["packages","price-lists","quotes"].includes(kind)){
- if(kind==="quotes"){
- check(f.due>=Temporal.Now.plainDateISO(organization.timezone).toString(),"A new quote cannot be expired.");
- if(source?.kind==="renewals")check(["due","upcoming","quoted"].includes(source.status),"This cycle is already accepted.");
- const customer=await sourceFor(ctx,{sourceId:customerId!},["customers"]);
- f.customer=customer.title;f.address=fieldsOf(customer).street||"";
- }
- lines=await buildLines(ctx,form,f,kind);
- amount=f.total;
- }
- if(source&&kind==="invoices"){
- check(["confirmed","handed_over","completed","accepted","awaiting_activation"].includes(source.status),"Select a confirmed order or an accepted renewal.");
- lines=await copyLines(tx,source);
- check(lines.length,"No billable items.");
- for(const key of ["subtotal","net","tax","discountTotal","total","customer","address"])f[key]=fieldsOf(source)[key]||"";
- amount=toMoney(source).toFixed(2);
- }
- if(source&&["payments","credit-notes"].includes(kind)){
- check(source.status==="issued","Choose an issued invoice.");
- check(checkedMoney(f.amount).lte((await balance(tx,source)).due),"Amount exceeds the outstanding balance.");
- if(kind==="payments")check(localTime(f.received,organization.timezone)<=new Date(),"The received time is in the future.");
- }
- if(kind==="projects"&&source){
- check(["confirmed","handed_over"].includes(source.status)&&await tx.documentLine.count({where:{documentId:source.id,projectRequired:true}}),"Choose an open order with a project requirement.");
- check(f.tasks.split("\n").length<=100,"Use up to 100 tasks.");
- }
- if(kind==="contracts"&&source){
- const eligible=(await copyLines(tx,source)).filter(line=>line.intervalMonths);
- check(eligible.length&&eligible.every(l=>l.intervalMonths===eligible[0].intervalMonths),"Select recurring items with the same billing interval.");
- f.months=String(eligible[0].intervalMonths);
- f.cycle="0";
- lines=eligible;
- amount=total(eligible.map(l=>String(l.total))).toFixed(2);
- }
- if(kind==="commissions"&&source){
- check(["posted","reconciled"].includes(source.status),"Only posted collections can qualify.");
- const day=Temporal.Instant.from(source.effectiveAt!.toISOString()).toZonedDateTimeISO(organization.timezone).toPlainDate().toString();
- const rules=await tx.workRecord.findMany({where:{organizationId,kind:"policies",status:"published",fields:{path:["type"],equals:"commission"}}});
- const rule=rules.find(r=>fieldsOf(r).start<=day&&fieldsOf(r).due>day);
- check(rule,"Publish a commission policy covering the posting date first.");
- f.rate=fieldsOf(rule).rate;
- f.policy=rule.number;
- const invoice=await tx.workRecord.findFirstOrThrow({where:{...scope(member,"invoices"),id:source.sourceId!}});
- const order=await tx.workRecord.findFirstOrThrow({where:{id:invoice.sourceId!,organizationId}});
- ownerId=order.ownerId;
- check(decimal(f.rate).lte(100)&&toMoney(invoice).gt(0),"Check the rate and invoice value.");
- const net=decimal(fieldsOf(invoice).net);
- const basis=toMoney(source).mul(net).div(toMoney(invoice));
- f.basis=basis.toFixed(4);
- amount=basis.mul(f.rate).div(100).toFixed(2);
- }
- if(kind==="targets"){
- checkedMoney(f.amount);
- if(input.ownerId){
- check(input.ownerId===member.id||orgAccess(member,"targets.create"),"You can only assign your own targets.");
- const selected=await tx.user.findUniqueOrThrow({where:{organizationId,id:uuid.parse(input.ownerId),status:"active"}});
- ownerId=selected.id;
- }
- }
- if(kind==="evaluations"&&source){
- check(source.status==="locked","Lock the target before reviewing it.");
- ownerId=source.ownerId;
- f.actual=fieldsOf(source).actual;
- f.attainment=fieldsOf(source).attainment;
- }
- const payoutIds=kind==="payouts"?form.getAll("commission").map(id=>uuid.parse(id)):[];
- if(kind==="payouts"){
- check(!row&&payoutIds.length>0,"Select approved commissions for a new payout.");
- const eligible=await tx.workRecord.findMany({where:{...scope(member,"commissions","update"),id:{in:payoutIds},status:"approved"}});
- check(eligible.length===payoutIds.length,"Some commissions are unavailable.");
- amount=total(eligible.map(e=>toMoney(e).toString())).toFixed(2);
- }
- const values={title,fields:f,dueAt,amount,code:f.code||null};
- const saved=row?await update(ctx,row,values):await create(ctx,{kind,...values,customerId,sourceId:source?.id,ownerId});
- if(lines.length){
- if(row)await tx.documentLine.deleteMany({where:{documentId:row.id,organizationId}});
- await putLines(ctx,saved,lines);
- }
- for(const id of payoutIds){
- const entry=await tx.workRecord.findUniqueOrThrow({where:{id,organizationId,status:"approved"}});
- await tx.payoutItem.create({data:{organizationId,payoutId:saved.id,commissionId:id}});
- await update(ctx,entry,{status:"allocated_to_batch"});
- }
- return input.again?recordPath(kind,"new"):recordPath(kind,saved.id);
+async function buildLines(ctx: Context, form: FormData, fields: Values, kind: string) {
+  const packageId = kind === "quotes" ? form.get("packageId") : null;
+  const bundle = packageId
+    ? await ctx.tx.workRecord.findFirstOrThrow({
+        where: { ...scope(ctx.member, "packages"), id: uuid.parse(packageId), status: "published" },
+        include: { lines: { orderBy: { position: "asc" } } },
+      })
+    : null;
+  const products = bundle
+    ? bundle.lines.map((l) => l.productId)
+    : form.getAll("product").map((p) => uuid.parse(p));
+  check(products.length && products.length <= 100, "Add at least one product.");
+  if (bundle) {
+    check(!form.has("product"), "Select a package or individual items.");
+    fields.packageId = bundle.id;
+    fields.packageNumber = bundle.number;
+    fields.packageVersion = String(bundle.version);
+  }
+  if (kind === "price-lists") {
+    check(new Set(products).size === products.length, "List each product only once.");
+    check(Number.isSafeInteger(Number(fields.priority)), "Use a whole number for priority.");
+  }
+  const active = await ctx.tx.workRecord.findMany({
+    where: { ...scope(ctx.member, "products"), id: { in: products }, status: "published" },
+  });
+  const prices =
+    kind === "price-lists" || bundle ? undefined : await catalogPrices(ctx.tx, ctx.member, products);
+  const sources = new Set<string>();
+  const entries = [];
+  for (const [index, id] of products.entries()) {
+    const product = active.find((p) => p.id === id);
+    check(product, "Choose published products you can access.");
+    const f = fieldsOf(product);
+    const line = bundle?.lines[index];
+    const quantity = line?.quantity.toString() ?? string(form.getAll("quantity")[index]);
+    const list = prices?.get(id);
+    if (list) sources.add(list.number);
+    const price =
+      kind === "price-lists"
+        ? string(form.getAll("unitPrice")[index])
+        : (line?.price.toString() ?? list?.price ?? toMoney(product).toString());
+    const discount = line?.discount.toString() || string(form.getAll("lineDiscount")[index]) || "0";
+    if (kind === "price-lists")
+      check(
+        decimal(quantity).eq(1) && decimal(discount).isZero(),
+        "Enter a unit price without discounts.",
+      );
+    entries.push({
+      product,
+      f,
+      quantity,
+      price,
+      discount,
+      percentage: !line && form.getAll("mode")[index] === "percent",
+      taxRate: f.taxRate,
+    });
+  }
+  if (sources.size) fields.priceLists = Array.from(sources).join(", ");
+  const { items, ...totals } = calculate(entries, fields.discount, fields.advance);
+  Object.assign(fields, {
+    subtotal: totals.subtotal,
+    discountTotal: totals.discount,
+    net: totals.net,
+    tax: totals.tax,
+    total: totals.total,
+    advanceDue: totals.advance,
+  });
+  return entries.map(({ product, f, quantity, price, taxRate }, i) => ({
+    productId: product.id,
+    position: i + 1,
+    sku: f.code,
+    description: product.title,
+    unit: f.unit,
+    quantity,
+    price,
+    taxRate: decimal(taxRate).div(100).toFixed(6),
+    projectRequired: f.project === "yes",
+    intervalMonths: f.type === "recurring" ? Number(f.months) : null,
+    discount: items[i].discount,
+    allocated: items[i].allocated,
+    net: items[i].net,
+    tax: items[i].tax,
+    total: items[i].total,
+  }));
+}
+type NewLine = Omit<Prisma.DocumentLineCreateManyInput, "organizationId" | "documentId" | "id">;
+async function putLines(ctx: Context, row: WorkRecord, lines: NewLine[]) {
+  if (lines.length)
+    await ctx.tx.documentLine.createMany({
+      data: lines.map((line) => ({ ...line, organizationId: row.organizationId, documentId: row.id })),
+    });
+}
+async function copyLines(tx: Tx, row: WorkRecord): Promise<Line[]> {
+  const lines = await tx.documentLine.findMany({
+    where: { organizationId: row.organizationId, documentId: row.id },
+    orderBy: { position: "asc" },
+    omit: { organizationId: true, documentId: true, id: true },
+  });
+  return lines;
+}
+const approvalMetadata = [
+  "requester",
+  "submittedVersion",
+  "approvalDigest",
+  "decidedBy",
+  "decidedAt",
+  "sentEvidence",
+  "acceptedEvidence",
+  "paidEvidence",
+];
+async function approvalDigest(tx: Tx, row: WorkRecord) {
+  const fields = Object.entries(fieldsOf(row))
+    .filter(([key]) => !approvalMetadata.includes(key))
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const items = await copyLines(tx, row);
+  const payouts =
+    row.kind === "payouts"
+      ? await tx.payoutItem.findMany({
+          where: { organizationId: row.organizationId, payoutId: row.id, released: false },
+          select: { commissionId: true },
+          orderBy: { commissionId: "asc" },
+        })
+      : [];
+  const content = [
+    row.id,
+    row.title,
+    row.number,
+    row.currency,
+    row.amount,
+    row.customerId,
+    row.ownerId,
+    row.sourceId,
+    row.dueAt,
+    fields,
+    items,
+    payouts,
+  ];
+  return createHash("sha256").update(JSON.stringify(content)).digest("hex");
+}
+export async function balance(
+  tx: Tx,
+  invoice: Pick<WorkRecord, "id" | "organizationId" | "amount">,
+  asOf = new Date(),
+) {
+  const where = { organizationId: invoice.organizationId, effectiveAt: { lte: asOf } };
+  const credits = await tx.workRecord.aggregate({
+    where: { ...where, kind: "credit-notes", sourceId: invoice.id, status: "issued" },
+    _sum: { amount: true },
+  });
+  const posted = await tx.allocationEvent.aggregate({
+    where: { ...where, invoiceId: invoice.id },
+    _sum: { amount: true },
+  });
+  const paid = new Amount(posted._sum.amount?.toString() ?? 0);
+  const credited = new Amount(credits._sum.amount?.toString() ?? 0);
+  const due = toMoney(invoice).minus(paid).minus(credited);
+  return { paid, credited, due };
 }
 
-async function issueOrPost(ctx:Context,row:WorkRecord,next:string){
- const {tx,member}=ctx;
- const {kind,organizationId,sourceId}=row;
- const source=await tx.workRecord.findFirstOrThrow({where:{id:sourceId!,organizationId}});
- if(kind==="invoices"){
- check(["confirmed","handed_over","completed","accepted","awaiting_activation"].includes(source.status),"Order or renewal is no longer billable.");
- const existing=await tx.workRecord.aggregate({where:{sourceId,kind,status:"issued",organizationId},_sum:{amount:true}});
- check(toMoney(row).add(existing._sum.amount?.toString()||0).lte(toMoney(source)),"Order is already billed.");
- return;
- }
- check(source.kind==="invoices"&&source.status==="issued","The invoice is no longer issued.");
- if(next==="reversed"){
- const commission=await tx.workRecord.findFirst({where:{sourceId:row.id,organizationId,kind:"commissions",status:{not:"rejected"}}});
- if(commission){
- check(!["paid","allocated_to_batch"].includes(commission.status),"Resolve the payout before reversing the payment.");
- await update(ctx,commission,{status:"rejected"},"Payment reversed");
- }
- }else check(toMoney(row).lte((await balance(tx,source)).due),"Outstanding value changed. Review the invoice.");
- if(kind==="payments")await tx.allocationEvent.create({data:{organizationId,actorId:member.id,paymentId:row.id,invoiceId:source.id,action:next,amount:next==="posted"?toMoney(row).toString():toMoney(row).negated().toString()}});
+async function save(ctx: Context, form: FormData, input: Values) {
+  const { kind } = input;
+  const mod = modules[kind];
+  const { tx, member } = ctx;
+  const { organizationId, organization } = member;
+  const row = input.id ? await target(ctx, kind, input) : null;
+  if (kind === "evaluations")
+    check(
+      orgAccess(member, "evaluations." + (row ? "update" : "create")),
+      "A reviewer must prepare this evaluation.",
+    );
+  check(mod.manual !== false && (!row || editable(kind, row.status)), "This document is locked.");
+  const f = parseFields(kind, form);
+  const title = text.parse(input.title);
+  const dueAt = f.due ? localTime(f.due, organization.timezone) : null;
+  if (f.start && f.due) check(f.due > f.start, "End date must be after start date.");
+  let amount = f.amount ?? null;
+  let ownerId = member.id;
+  const source = mod.sources
+    ? await sourceFor(ctx, row ? { sourceId: row.sourceId! } : input, mod.sources)
+    : null;
+  check(
+    !source ||
+      !["lost", "won", "cancelled", "void", "declined", "reversed", "lapsed"].includes(source.status),
+    "This source is no longer eligible.",
+  );
+  const customerId = source?.customerId;
+  let lines: NewLine[] = [];
+  if (kind === "policies") {
+    if (f.type === "commission")
+      check(f.rate && decimal(f.rate).lte(100), "Specify a commission rate between 0 and 100.");
+    if (f.type === "renewal")
+      check(
+        f.leadDays && Number.isInteger(Number(f.leadDays)) && Number(f.leadDays) <= 365,
+        "Choose a lead time of up to 365 days.",
+      );
+    if (f.type === "evaluation") {
+      const weights = f.weights?.split(",").map((v) => v.trim()) || [];
+      check(
+        weights.length === 3 &&
+          weights.every((v) => /^\d+(\.\d{1,2})?$/.test(v)) &&
+          total(weights).eq(100),
+        "Three evaluation weights must total 100.",
+      );
+    }
+  }
+  if (kind === "products") {
+    check(decimal(f.taxRate).lte(100), "Tax must be between 0 and 100 percent.");
+    if (f.type === "recurring")
+      check(
+        Number.isInteger(Number(f.months)) && Number(f.months) > 0 && Number(f.months) <= 120,
+        "Enter an interval of 1–120 months.",
+      );
+  }
+  if (["packages", "price-lists", "quotes"].includes(kind)) {
+    if (kind === "quotes") {
+      check(
+        f.due >= Temporal.Now.plainDateISO(organization.timezone).toString(),
+        "A new quote cannot be expired.",
+      );
+      if (source?.kind === "renewals")
+        check(["due", "upcoming", "quoted"].includes(source.status), "This cycle is already accepted.");
+      const customer = await sourceFor(ctx, { sourceId: customerId! }, ["customers"]);
+      f.customer = customer.title;
+      f.address = fieldsOf(customer).street || "";
+    }
+    lines = await buildLines(ctx, form, f, kind);
+    amount = f.total;
+  }
+  if (source && kind === "invoices") {
+    check(
+      ["confirmed", "handed_over", "completed", "accepted", "awaiting_activation"].includes(
+        source.status,
+      ),
+      "Select a confirmed order or an accepted renewal.",
+    );
+    const quantities = new Map<number, string>();
+    for (const [key, value] of form)
+      if (key.startsWith("bill-")) quantities.set(Number(key.slice(5)), String(value));
+    const invoice = await invoiceItems(tx, source, quantities);
+    lines = invoice.lines;
+    Object.assign(f, invoice.totals);
+    for (const key of ["customer", "address"]) f[key] = fieldsOf(source)[key] || "";
+    amount = invoice.totals.total;
+  }
+  if (source && ["payments", "credit-notes"].includes(kind)) {
+    check(source.status === "issued", "Choose an issued invoice.");
+    f.invoiceNumber=source.number;
+    f.customer=fieldsOf(source).customer||"";
+    check(
+      checkedMoney(f.amount).lte((await balance(tx, source)).due),
+      "Amount exceeds the outstanding balance.",
+    );
+    if (kind === "payments")
+      check(
+        localTime(f.received, organization.timezone) <= new Date(),
+        "The received time is in the future.",
+      );
+  }
+  if (kind === "projects" && source) {
+    check(
+      ["confirmed", "handed_over"].includes(source.status) &&
+        (await tx.documentLine.count({ where: { documentId: source.id, projectRequired: true } })),
+      "Choose an open order with a project requirement.",
+    );
+    check(f.tasks.split("\n").length <= 100, "Use up to 100 tasks.");
+  }
+  if (kind === "contracts" && source) {
+    const eligible = (await copyLines(tx, source)).filter((line) => line.intervalMonths);
+    check(
+      eligible.length && eligible.every((l) => l.intervalMonths === eligible[0].intervalMonths),
+      "Select recurring items with the same billing interval.",
+    );
+    f.months = String(eligible[0].intervalMonths);
+    f.cycle = "0";
+    lines = eligible;
+    amount = total(eligible.map((l) => String(l.total))).toFixed(2);
+  }
+  if (kind === "commissions" && source) {
+    check(["posted", "reconciled"].includes(source.status), "Only posted collections can qualify.");
+    const day = Temporal.Instant.from(source.effectiveAt!.toISOString())
+      .toZonedDateTimeISO(organization.timezone)
+      .toPlainDate()
+      .toString();
+    const rules = await tx.workRecord.findMany({
+      where: {
+        organizationId,
+        kind: "policies",
+        status: "published",
+        fields: { path: ["type"], equals: "commission" },
+      },
+    });
+    const rule = rules.find((r) => fieldsOf(r).start <= day && fieldsOf(r).due > day);
+    check(rule, "Publish a commission policy covering the posting date first.");
+    f.rate = fieldsOf(rule).rate;
+    f.policy = rule.number;
+    const invoice = await tx.workRecord.findFirstOrThrow({
+      where: { ...scope(member, "invoices"), id: source.sourceId! },
+    });
+    const order = await tx.workRecord.findFirstOrThrow({
+      where: { id: invoice.sourceId!, organizationId },
+    });
+    ownerId = order.ownerId;
+    check(decimal(f.rate).lte(100) && toMoney(invoice).gt(0), "Check the rate and invoice value.");
+    const net = decimal(fieldsOf(invoice).net);
+    const basis = toMoney(source).mul(net).div(toMoney(invoice));
+    f.basis = basis.toFixed(4);
+    amount = basis.mul(f.rate).div(100).toFixed(2);
+  }
+  if (kind === "targets") {
+    checkedMoney(f.amount);
+    if (input.ownerId) {
+      check(
+        input.ownerId === member.id || orgAccess(member, "targets.create"),
+        "You can only assign your own targets.",
+      );
+      const selected = await tx.user.findUniqueOrThrow({
+        where: { organizationId, id: uuid.parse(input.ownerId), status: "active" },
+      });
+      ownerId = selected.id;
+    }
+  }
+  if (kind === "evaluations" && source) {
+    check(source.status === "locked", "Lock the target before reviewing it.");
+    ownerId = source.ownerId;
+    f.actual = fieldsOf(source).actual;
+    f.attainment = fieldsOf(source).attainment;
+  }
+  const payoutIds = kind === "payouts" ? form.getAll("commission").map((id) => uuid.parse(id)) : [];
+  if (kind === "payouts") {
+    check(!row && payoutIds.length > 0, "Select approved commissions for a new payout.");
+    const eligible = await tx.workRecord.findMany({
+      where: { ...scope(member, "commissions", "update"), id: { in: payoutIds }, status: "approved" },
+    });
+    check(eligible.length === payoutIds.length, "Some commissions are unavailable.");
+    amount = total(eligible.map((e) => toMoney(e).toString())).toFixed(2);
+  }
+  const values = { title, fields: f, dueAt, amount, code: f.code || null };
+  const saved = row
+    ? await update(ctx, row, values)
+    : await create(ctx, { kind, ...values, customerId, sourceId: source?.id, ownerId });
+  if (lines.length) {
+    if (row) await tx.documentLine.deleteMany({ where: { documentId: row.id, organizationId } });
+    await putLines(ctx, saved, lines);
+  }
+  for (const id of payoutIds) {
+    const entry = await tx.workRecord.findUniqueOrThrow({
+      where: { id, organizationId, status: "approved" },
+    });
+    await tx.payoutItem.create({ data: { organizationId, payoutId: saved.id, commissionId: id } });
+    await update(ctx, entry, { status: "allocated_to_batch" });
+  }
+  return input.again ? recordPath(kind, "new") : recordPath(kind, saved.id);
 }
 
-async function contractPeriod(ctx:Context,contract:WorkRecord,cycle:number,amount:string){
- const {tx}=ctx;
- const f=fieldsOf(contract);
- const start=anniversary(f.start,Number(f.months),cycle);
- const end=anniversary(f.start,Number(f.months),cycle+1);
- await tx.contractPeriod.create({data:{organizationId:contract.organizationId,contractId:contract.id,cycle,start:new Date(start),endExclusive:new Date(end),amount}});
- return {dueAt:localTime(end,ctx.member.organization.timezone),fields:{...f,cycle:String(cycle)}};
+async function issueOrPost(ctx: Context, row: WorkRecord, next: string) {
+  const { tx, member } = ctx;
+  const { kind, organizationId, sourceId } = row;
+  const source = await tx.workRecord.findFirstOrThrow({ where: { id: sourceId!, organizationId } });
+  if (kind === "invoices") {
+    check(
+      ["confirmed", "handed_over", "completed", "accepted", "awaiting_activation"].includes(
+        source.status,
+      ),
+      "Order or renewal is no longer billable.",
+    );
+    const existing = await tx.workRecord.aggregate({
+      where: { sourceId, kind, status: "issued", organizationId },
+      _sum: { amount: true },
+    });
+    check(
+      toMoney(row)
+        .add(existing._sum.amount?.toString() || 0)
+        .lte(toMoney(source)),
+      "Order is already billed.",
+    );
+    const draft = await copyLines(tx, row);
+    const fresh = await invoiceItems(
+      tx,
+      source,
+      new Map(draft.map((l) => [l.position, l.quantity.toString()])),
+    );
+    check(
+      draft.length === fresh.lines.length &&
+        draft.every(
+          (l, i) => l.net.eq(String(fresh.lines[i].net)) && l.tax.eq(String(fresh.lines[i].tax)),
+        ),
+      "Billing changed. Recalculate this draft before issuing.",
+    );
+    return;
+  }
+  check(source.kind === "invoices" && source.status === "issued", "The invoice is no longer issued.");
+  if (next === "reversed") {
+    const commission = await tx.workRecord.findFirst({
+      where: { sourceId: row.id, organizationId, kind: "commissions", status: { not: "rejected" } },
+    });
+    if (commission) {
+      check(
+        !["paid", "allocated_to_batch"].includes(commission.status),
+        "Resolve the payout before reversing the payment.",
+      );
+      await update(ctx, commission, { status: "rejected" }, "Payment reversed");
+    }
+  } else
+    check(
+      toMoney(row).lte((await balance(tx, source)).due),
+      "Outstanding value changed. Review the invoice.",
+    );
+  if (kind === "payments")
+    await tx.allocationEvent.create({
+      data: {
+        organizationId,
+        actorId: member.id,
+        paymentId: row.id,
+        invoiceId: source.id,
+        action: next,
+        amount: next === "posted" ? toMoney(row).toString() : toMoney(row).negated().toString(),
+      },
+    });
 }
-export async function commercialWrite(ctx:Context,form:FormData){
- const input=Object.fromEntries(form) as Values;
- const {member,tx}=ctx;
- const {kind,next}=input;
- const {organizationId,organization}=member;
- if(input.action==="save")return save(ctx,form,input);
- const decision=["approved","rejected"].includes(next);
- const row=await target(ctx,kind,input,decision?"approve":"update");
- const f={...fieldsOf(row)};
- const now=new Date();
- const today=Temporal.Now.plainDateISO(organization.timezone).toString();
- const reason=requiredReason.includes(next)?text.parse(input.reason):undefined;
- const back=recordPath(kind,row.id);
- if(kind==="projects"&&next==="tasks"&&row.status==="active"){
- f.completed=form.getAll("task").map(id=>z.coerce.number().int().nonnegative().parse(id)).join(",");
- await update(ctx,row,{fields:f},undefined,"tasks");
- return back;
- }
- check(modules[kind].states[row.status]?.includes(next),"Invalid transition.");
- const changes:Prisma.WorkRecordUncheckedUpdateInput={status:next,fields:f};
- if(kind==="policies"&&next==="published"){
- const existing=await tx.workRecord.findMany({where:{organizationId,kind,status:"published",fields:{path:["type"],equals:f.type}}});
- check(!existing.some(p=>fieldsOf(p).start<f.due&&fieldsOf(p).due>f.start),"A published policy already covers part of this period.");
- }
- if(next==="pending_approval"){
- f.requester=member.id;
- f.submittedVersion=String(row.version+1);
- }
- if(decision){
- check(f.requester!==member.id&&row.createdBy!==member.id&&f.submittedVersion===String(row.version),"A different approver must review the submitted version.");
- if(kind==="commissions")check(row.ownerId!==member.id,"You cannot approve your own earnings.");
- if(kind==="payouts")check(!await tx.payoutItem.count({where:{payoutId:row.id,commission:{ownerId:member.id}}}),"A beneficiary cannot approve a payout.");
- f.decidedBy=member.displayName;
- f.decidedAt=now.toISOString();
- }
- if(kind==="quotes"){
- if(["sent","accepted"].includes(next)){
- check(f.due>=today,"The quote has expired.");
- f[next+"Evidence"]=text.parse(input.evidence);
- }
- if(next==="accepted"){
- const source=await sourceFor(ctx,{sourceId:row.sourceId!},["leads","renewals"]);
- check(!["won","lost","declined","renewed","accepted","awaiting_activation"].includes(source.status),"Opportunity already closed.");
- await update(ctx,row,changes);
- const lines=await copyLines(tx,row);
- if(source.kind==="leads"){
- const order=await create(ctx,{kind:"orders",title:row.title,sourceId:row.id,customerId:row.customerId,ownerId:source.ownerId,branchId:source.branchId,amount:toMoney(row).toString(),fields:f,effectiveAt:now});
- await putLines(ctx,order,lines);
- await update(ctx,source,{status:"won",effectiveAt:now});
- return recordPath("orders",order.id);
- }
- await putLines(ctx,source,lines);
- await update(ctx,source,{status:"accepted",amount:row.amount,fields:{...fieldsOf(source),net:f.net,tax:f.tax,total:f.total,customer:f.customer,terms:f.terms}});
- return recordPath("renewals",source.id);
- }
- }
- if(kind==="orders"&&next==="cancelled"){
- check(!await tx.workRecord.count({where:{sourceId:row.id,organizationId,status:{notIn:["cancelled","void"]}}}),"Resolve linked work and billing first.");
- }
- if(next==="void"){
- const {paid,credited}=await balance(tx,row);
- check(paid.isZero()&&credited.isZero(),"Reverse payments and resolve credits before voiding.");
- }
- if(["issued","posted","reversed"].includes(next)){
- await issueOrPost(ctx,row,next);
- if(next!=="reversed"){
- changes.effectiveAt=now;
- changes.number=await numberFor(ctx,kind+"-"+next,kind==="payments"?"RCP":kind==="invoices"?"INV":"CR");
- }
- }
- if(next==="reconciled"||next==="paid"||next==="closed"||next==="handed_over")f[next+"Evidence"]=text.parse(input.evidence);
- if(kind==="projects"&&next==="awaiting_acceptance"){
- const done=new Set(f.completed?.split(",")??[]);
- check(f.tasks.split("\n").every((_,i)=>done.has(String(i))),"Finish every required task before delivery.");
- }
- if(kind==="contracts"&&next==="active"&&row.status==="pending"){
- Object.assign(changes,await contractPeriod(ctx,row,0,toMoney(row).toString()));
- }
- if(kind==="contracts"&&next==="generate"){
- const cycle=Number(f.cycle)+1;
- const start=anniversary(f.start,Number(f.months),cycle);
- const end=anniversary(f.start,Number(f.months),cycle+1);
- const renewal=await create(ctx,{kind:"renewals",sourceId:row.id,customerId:row.customerId,title:row.title+" · Cycle "+cycle,ownerId:row.ownerId,amount:toMoney(row).toString(),dueAt:localTime(start,organization.timezone),fields:{cycle:String(cycle),start,end},status:start<=today?"due":"upcoming"});
- return recordPath("renewals",renewal.id);
- }
- if(kind==="renewals"&&next==="due")check(f.start<=today,"Renewal date has not arrived.");
- if(kind==="renewals"&&next==="renewed"){
- const contract=await sourceFor(ctx,{sourceId:row.sourceId!},["contracts"]);
- check(contract.status==="active"&&Number(fieldsOf(contract).cycle)+1===Number(f.cycle),"Check the contract and cycle.");
- const invoices=await tx.workRecord.findMany({where:{organizationId,kind:"invoices",sourceId:row.id,status:"issued"}});
- check(invoices.length>0&&total(invoices.map(i=>toMoney(i).toString())).eq(toMoney(row)),"Invoice the accepted renewal first.");
- for(const invoice of invoices)check((await balance(tx,invoice)).due.isZero(),"A balance remains on the renewal.");
- const period=await contractPeriod(ctx,contract,Number(f.cycle),toMoney(row).toString());
- await update(ctx,contract,{...period,amount:row.amount},undefined,"period");
- changes.effectiveAt=now;
- }
- if(kind==="payouts"&&["paid","cancelled","rejected"].includes(next)){
- const items=await tx.payoutItem.findMany({where:{organizationId,payoutId:row.id,released:false},include:{commission:true}});
- for(const item of items){
- check(item.commission.status==="allocated_to_batch","Review the payout entries.");
- await update(ctx,item.commission,{status:next==="paid"?"paid":"approved"});
- }
- if(next!=="paid")await tx.payoutItem.updateMany({where:{organizationId,payoutId:row.id},data:{released:true}});
- }
- if(kind==="targets"&&next==="locked"){
- check(f.due<=today,"Wait for the target period to finish.");
- check(orgAccess(member,f.metric+".view"),"You need access to verify this metric.");
- const metric=await tx.workRecord.aggregate({where:{organizationId,kind:f.metric,ownerId:row.ownerId,status:{in:["confirmed","completed","handed_over","issued","posted","reconciled"]},effectiveAt:{gte:localTime(f.start,organization.timezone),lt:row.dueAt!}},_sum:{amount:true}});
- f.actual=metric._sum.amount?.toString()||"0";
- f.attainment=toMoney(row).gt(0)?new Amount(f.actual).div(toMoney(row)).mul(100).toFixed(2)+"%":"N/A";
- }
- if(next==="acknowledged")check(row.ownerId===member.id,"Only the employee may acknowledge this review.");
- await update(ctx,row,changes,reason);
- return back;
+
+async function contractPeriod(ctx: Context, contract: WorkRecord, cycle: number, amount: string) {
+  const { tx } = ctx;
+  const f = fieldsOf(contract);
+  const start = anniversary(f.start, Number(f.months), cycle);
+  const end = anniversary(f.start, Number(f.months), cycle + 1);
+  await tx.contractPeriod.create({
+    data: {
+      organizationId: contract.organizationId,
+      contractId: contract.id,
+      cycle,
+      start: new Date(start),
+      endExclusive: new Date(end),
+      amount,
+    },
+  });
+  return {
+    dueAt: localTime(end, ctx.member.organization.timezone),
+    fields: { ...f, cycle: String(cycle) },
+  };
+}
+export async function commercialWrite(ctx: Context, form: FormData) {
+  const input = Object.fromEntries(form) as Values;
+  const { member, tx } = ctx;
+  const { kind, next } = input;
+  const { organizationId, organization } = member;
+  if (input.action === "save") return save(ctx, form, input);
+  const decision = ["approved", "rejected"].includes(next);
+  const row = await target(ctx, kind, input, decision ? "approve" : "update");
+  if (kind === "evaluations" && next !== "acknowledged")
+    check(orgAccess(member, "evaluations.update"), "A reviewer must manage this evaluation.");
+  const f = { ...fieldsOf(row) };
+  const now = new Date();
+  const today = Temporal.Now.plainDateISO(organization.timezone).toString();
+  const reason = requiredReason.includes(next) ? text.parse(input.reason) : undefined;
+  const back = recordPath(kind, row.id);
+  if (kind === "projects" && next === "tasks" && row.status === "active") {
+    f.completed = form
+      .getAll("task")
+      .map((id) => z.coerce.number().int().nonnegative().parse(id))
+      .join(",");
+    await update(ctx, row, { fields: f }, undefined, "tasks");
+    return back;
+  }
+  check(modules[kind].states[row.status]?.includes(next), "Invalid transition.");
+  const changes: Prisma.WorkRecordUncheckedUpdateInput = { status: next, fields: f };
+  if (["packages", "price-lists"].includes(kind) && next === "published")
+    await validatePublication(tx, row);
+  if (kind === "quotes" && next === "draft") {
+    for (const key of approvalMetadata) delete f[key];
+  }
+  if (kind === "policies" && next === "published") {
+    const existing = await tx.workRecord.findMany({
+      where: { organizationId, kind, status: "published", fields: { path: ["type"], equals: f.type } },
+    });
+    check(
+      !existing.some((p) => fieldsOf(p).start < f.due && fieldsOf(p).due > f.start),
+      "A published policy already covers part of this period.",
+    );
+  }
+  if (next === "pending_approval") {
+    f.requester = member.id;
+    f.submittedVersion = String(row.version + 1);
+    f.approvalDigest = await approvalDigest(tx, row);
+  }
+  if (
+    decision ||
+    (row.status === "approved" && next !== "cancelled") ||
+    (kind === "quotes" && row.status === "sent" && next === "accepted")
+  ) {
+    check(
+      f.approvalDigest === (await approvalDigest(tx, row)),
+      "Submitted content changed. Request a new review.",
+    );
+  }
+  if (decision) {
+    check(
+      f.requester !== member.id &&
+        row.createdBy !== member.id &&
+        f.submittedVersion === String(row.version),
+      "A different approver must review the submitted version.",
+    );
+    if (kind === "commissions")
+      check(row.ownerId !== member.id, "You cannot approve your own earnings.");
+    if (kind === "payouts")
+      check(
+        !(await tx.payoutItem.count({
+          where: { payoutId: row.id, commission: { ownerId: member.id } },
+        })),
+        "A beneficiary cannot approve a payout.",
+      );
+    f.decidedBy = member.displayName;
+    f.decidedAt = now.toISOString();
+  }
+  if (kind === "quotes") {
+    if (["sent", "accepted"].includes(next)) {
+      check(f.due >= today, "The quote has expired.");
+      f[next + "Evidence"] = text.parse(input.evidence);
+    }
+    if (next === "accepted") {
+      const source = await sourceFor(ctx, { sourceId: row.sourceId! }, ["leads", "renewals"]);
+      check(
+        !["won", "lost", "declined", "renewed", "accepted", "awaiting_activation"].includes(
+          source.status,
+        ),
+        "Opportunity already closed.",
+      );
+      await update(ctx, row, changes);
+      const lines = await copyLines(tx, row);
+      if (source.kind === "leads") {
+        const order = await create(ctx, {
+          kind: "orders",
+          title: row.title,
+          sourceId: row.id,
+          customerId: row.customerId,
+          ownerId: source.ownerId,
+          branchId: source.branchId,
+          amount: toMoney(row).toString(),
+          fields: f,
+          effectiveAt: now,
+        });
+        await putLines(ctx, order, lines);
+        await update(ctx, source, { status: "won", effectiveAt: now });
+        return recordPath("orders", order.id);
+      }
+      await putLines(ctx, source, lines);
+      await update(ctx, source, {
+        status: "accepted",
+        amount: row.amount,
+        fields: {
+          ...fieldsOf(source),
+          net: f.net,
+          tax: f.tax,
+          total: f.total,
+          customer: f.customer,
+          terms: f.terms,
+        },
+      });
+      return recordPath("renewals", source.id);
+    }
+  }
+  if (kind === "orders" && next === "cancelled") {
+    check(
+      !(await tx.workRecord.count({
+        where: { sourceId: row.id, organizationId, status: { notIn: ["cancelled", "void"] } },
+      })),
+      "Resolve linked work and billing first.",
+    );
+  }
+  if (next === "void") {
+    const { paid, credited } = await balance(tx, row);
+    check(paid.isZero() && credited.isZero(), "Reverse payments and resolve credits before voiding.");
+  }
+  if (["issued", "posted", "reversed"].includes(next)) {
+    await issueOrPost(ctx, row, next);
+    if (next !== "reversed") {
+      changes.effectiveAt = now;
+      changes.number = await numberFor(
+        ctx,
+        kind + "-" + next,
+        kind === "payments" ? "RCP" : kind === "invoices" ? "INV" : "CR",
+      );
+    }
+  }
+  if (next === "reconciled" || next === "paid" || next === "closed" || next === "handed_over")
+    f[next + "Evidence"] = text.parse(input.evidence);
+  if (kind === "projects" && next === "awaiting_acceptance") {
+    const done = new Set(f.completed?.split(",") ?? []);
+    check(
+      f.tasks.split("\n").every((_, i) => done.has(String(i))),
+      "Finish every required task before delivery.",
+    );
+  }
+  if (kind === "contracts" && next === "active" && row.status === "pending") {
+    Object.assign(changes, await contractPeriod(ctx, row, 0, toMoney(row).toString()));
+  }
+  if (kind === "contracts" && next === "generate") {
+    const cycle = Number(f.cycle) + 1;
+    const start = anniversary(f.start, Number(f.months), cycle);
+    const end = anniversary(f.start, Number(f.months), cycle + 1);
+    const renewal = await create(ctx, {
+      kind: "renewals",
+      sourceId: row.id,
+      customerId: row.customerId,
+      title: row.title + " · Cycle " + cycle,
+      ownerId: row.ownerId,
+      amount: toMoney(row).toString(),
+      dueAt: localTime(start, organization.timezone),
+      fields: { cycle: String(cycle), start, end },
+      status: start <= today ? "due" : "upcoming",
+    });
+    return recordPath("renewals", renewal.id);
+  }
+  if (kind === "renewals" && next === "due") check(f.start <= today, "Renewal date has not arrived.");
+  if (kind === "renewals" && next === "renewed") {
+    const contract = await sourceFor(ctx, { sourceId: row.sourceId! }, ["contracts"]);
+    check(
+      contract.status === "active" && Number(fieldsOf(contract).cycle) + 1 === Number(f.cycle),
+      "Check the contract and cycle.",
+    );
+    const invoices = await tx.workRecord.findMany({
+      where: { organizationId, kind: "invoices", sourceId: row.id, status: "issued" },
+    });
+    check(
+      invoices.length > 0 && total(invoices.map((i) => toMoney(i).toString())).eq(toMoney(row)),
+      "Invoice the accepted renewal first.",
+    );
+    for (const invoice of invoices)
+      check((await balance(tx, invoice)).due.isZero(), "A balance remains on the renewal.");
+    const period = await contractPeriod(ctx, contract, Number(f.cycle), toMoney(row).toString());
+    await update(ctx, contract, { ...period, amount: row.amount }, undefined, "period");
+    changes.effectiveAt = now;
+  }
+  if (kind === "payouts" && ["paid", "cancelled", "rejected"].includes(next)) {
+    const items = await tx.payoutItem.findMany({
+      where: { organizationId, payoutId: row.id, released: false },
+      include: { commission: true },
+    });
+    for (const item of items) {
+      check(item.commission.status === "allocated_to_batch", "Review the payout entries.");
+      await update(ctx, item.commission, { status: next === "paid" ? "paid" : "approved" });
+    }
+    if (next !== "paid")
+      await tx.payoutItem.updateMany({
+        where: { organizationId, payoutId: row.id },
+        data: { released: true },
+      });
+  }
+  if (kind === "targets" && next === "locked") {
+    check(f.due <= today, "Wait for the target period to finish.");
+    check(orgAccess(member, f.metric + ".view"), "You need access to verify this metric.");
+    const effectiveAt = { gte: localTime(f.start, organization.timezone), lt: row.dueAt! };
+    const ownerId = row.ownerId;
+    if (f.metric === "payments") {
+      const metric = await tx.allocationEvent.aggregate({
+        where: { organizationId, payment: { ownerId }, effectiveAt },
+        _sum: { amount: true },
+      });
+      f.actual = metric._sum.amount?.toString() || "0";
+    } else {
+      const metric = await tx.documentLine.aggregate({
+        where: {
+          organizationId,
+          document: {
+            kind: f.metric,
+            ownerId,
+            status: {
+              in: f.metric === "orders" ? ["confirmed", "completed", "handed_over"] : ["issued"],
+            },
+            effectiveAt,
+          },
+        },
+        _sum: { net: true },
+      });
+      f.actual = metric._sum.net?.toString() || "0";
+    }
+    f.attainment = toMoney(row).gt(0)
+      ? new Amount(f.actual).div(toMoney(row)).mul(100).toFixed(2) + "%"
+      : "N/A";
+  }
+  if (next === "acknowledged")
+    check(row.ownerId === member.id, "Only the employee may acknowledge this review.");
+  await update(ctx, row, changes, reason);
+  return back;
 }
