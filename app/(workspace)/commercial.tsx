@@ -162,15 +162,8 @@ export async function Document({
   const values = row.kind === "invoices" && row.status === "issued" ? await balance(db, row) : null;
   const receipt = row.kind === "payments" && ["posted", "reconciled", "reversed"].includes(row.status);
   const credit = row.kind === "credit-notes" && row.status === "issued";
-  return (
+  const content = (
     <>
-      {preview && (
-        <div className="no-print between">
-          <Link href={recordPath(row.kind, row.id)}>Back to record</Link>
-          <Print />
-        </div>
-      )}
-      {preview && (receipt || credit || lines.length > 0) && <Letterhead />}
       {(receipt || credit) && (
         <Card title={credit ? "Credit note" : "Payment receipt"}>
           <div className="between">
@@ -203,8 +196,8 @@ export async function Document({
             {member.organization.legalName} ·{" "}
             {date(row.effectiveAt || row.createdAt, member.organization.timezone)}
           </p>
-          <strong>{fields.customer}</strong>
-          <p>{fields.address}</p>
+          {fields.customer && <strong>{fields.customer}</strong>}
+          {fields.address && <p>{fields.address}</p>}
           <Table
             columns={["Description", "Units", "Price", "Discount", "Net", "Tax", "Total"]}
             rows={lines.map((l) => [
@@ -244,6 +237,19 @@ export async function Document({
         </Card>
       )}
     </>
+  );
+  if (!preview) return content;
+  return (
+    <div className="document-preview stack">
+      <div className="no-print between">
+        <Link href={recordPath(row.kind, row.id)}>Back to record</Link>
+        <Print />
+      </div>
+      <article>
+        {(receipt || credit || lines.length > 0) && <Letterhead />}
+        {content}
+      </article>
+    </div>
   );
 }
 export function ProjectTasks({ row }: { row: WorkRecord }) {

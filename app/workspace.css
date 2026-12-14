@@ -188,11 +188,38 @@ input[type="checkbox"] {
 .brand-mark {
   display: none;
 }
-.letterhead {
+.document-preview {
   width: min(100%, 794px);
-  height: auto;
   justify-self: center;
+  grid-template-columns: minmax(0, 1fr);
+}
+.document-preview article {
+  background: white;
+  color: #132443;
+  --sub: #53657c;
+  --edge: #dde5ef;
+  --canvas: #f5f8fc;
+  color-scheme: light;
+}
+.document-preview .panel {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+.document-preview .panel + .panel {
+  border-top: 1px solid var(--edge);
+}
+.letterhead {
+  width: 100%;
+  height: auto;
   break-after: avoid;
+}
+@media screen {
+  .document-preview article {
+    box-shadow: 0 6px 28px #3113430d;
+    border: 1px solid var(--edge);
+  }
 }
 .access {
   display: grid;
@@ -218,7 +245,7 @@ input[type="checkbox"] {
   content: "";
   position: absolute;
   inset: 0;
-  background: url("/Picture1.png") no-repeat right -5vw bottom -7vw / min(38vw, 560px) auto;
+  background: url("/Picture1.png") no-repeat right -8vw bottom -7vw / min(38vw, 560px) auto;
   opacity: 0.52;
   z-index: -1;
   pointer-events: none;

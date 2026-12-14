@@ -150,7 +150,8 @@ try {
   if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/sign-in.png" });
   await page.emulateMedia({ colorScheme: "dark" });
   await checkBrand(".brand img", "logo-white.png");
-  if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/sign-in-dark.png" });
+  if (process.env.VISUAL_CHECK)
+    await page.screenshot({ path: ".next/sign-in-dark.png", animations: "disabled" });
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 360, height: 780 });
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
@@ -236,6 +237,9 @@ try {
   await verifyPages(page.request, origin, db);
   const issued = await db.workRecord.findFirstOrThrow({ where: { kind: "invoices", status: "issued" } });
   await page.goto(origin + "/invoices/" + issued.id + "/preview");
+  await checkBrand(".letterhead", "Picture2.png");
+  const letterhead = page.locator(".letterhead");
+  assert(await letterhead.evaluate((image) => image.clientWidth === image.parentElement.clientWidth));
   await page.emulateMedia({ media: "print", colorScheme: "dark" });
   await checkBrand(".letterhead", "Picture2.png");
   if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/letterhead.png" });
