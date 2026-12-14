@@ -145,7 +145,24 @@
   color: var(--purple);
   font-size: 12px;
 }
+.sheet,
+.body {
+  display: flex;
+  flex-direction: column;
+}
+.body {
+  flex-grow: 1;
+}
+.footer {
+  margin-top: auto;
+}
 @media screen {
+  .preview {
+    container-type: inline-size;
+  }
+  .sheet {
+    min-height: calc(100cqw * 297 / 210);
+  }
   @container (max-width: 630px) {
     .body {
       padding: 18px 16px;
@@ -205,14 +222,29 @@
     }
   }
 }
+@page quotation {
+  size: A4;
+  margin: 12mm;
+}
 @media print {
+  body:has(.preview) {
+    page: quotation;
+  }
+  :global(.workspace):has(.preview) {
+    min-height: 0;
+    background: white;
+  }
+  .preview {
+    display: block;
+  }
   .sheet {
+    min-height: 272mm;
     container-type: normal;
     print-color-adjust: exact;
     border-radius: 0;
   }
   .body {
-    padding: 20px 4px;
+    padding: 20px 4px 0;
   }
   .sheet tr,
   .totals,

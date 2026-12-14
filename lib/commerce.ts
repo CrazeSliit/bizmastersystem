@@ -135,19 +135,8 @@ async function copyLines(tx: Tx, row: WorkRecord): Promise<Line[]> {
   });
   return lines;
 }
-const reviewFields = [
-  "requester",
-  "submittedVersion",
-  "approvalDigest",
-  "decidedBy",
-  "decidedAt",
-];
-const approvalMetadata = [
-  ...reviewFields,
-  "sentEvidence",
-  "acceptedEvidence",
-  "paidEvidence",
-];
+const reviewFields = ["requester", "submittedVersion", "approvalDigest", "decidedBy", "decidedAt"];
+const approvalMetadata = [...reviewFields, "sentEvidence", "acceptedEvidence", "paidEvidence"];
 async function approvalDigest(tx: Tx, row: WorkRecord) {
   const fields = Object.entries(fieldsOf(row))
     .filter(([key]) => !approvalMetadata.includes(key))
@@ -487,80 +476,181 @@ async function contractPeriod(ctx: Context, contract: WorkRecord, cycle: number,
 }
 // Only the order workflow supplies the parent, owner, amounts and child kinds.
 // Sales staff do not get general invoice, receipt or project write permissions.
-async function orderChild(ctx: Context, parent: WorkRecord,
+async function orderChild(
+  ctx: Context,
+  parent: WorkRecord,
   kind: "invoices" | "payments" | "projects" | "followups",
-  fields: Values, title: string, amount?: string, dueAt?: Date) {
+  fields: Values,
+  title: string,
+  amount?: string,
+  dueAt?: Date,
+) {
   const { organizationId, branchId, teamId, ownerId, customerId, currency } = parent;
   check(organizationId === ctx.member.organizationId, "Invalid order.");
-  const row = await ctx.tx.workRecord.create({ data: {
-    organizationId, branchId, teamId, ownerId, customerId, currency, sourceId: parent.id,
-    kind, title, fields, amount, dueAt, number: await numberFor(ctx, kind),
-    status: modules[kind].initial, createdBy: ctx.member.id, updatedBy: ctx.member.id,
-    code: kind === "payments" ? fields.code : null,
-  }});
+  const row = await ctx.tx.workRecord.create({
+    data: {
+      organizationId,
+      branchId,
+      teamId,
+      ownerId,
+      customerId,
+      currency,
+      sourceId: parent.id,
+      kind,
+      title,
+      fields,
+      amount,
+      dueAt,
+      number: await numberFor(ctx, kind),
+      status: modules[kind].initial,
+      createdBy: ctx.member.id,
+      updatedBy: ctx.member.id,
+      code: kind === "payments" ? fields.code : null,
+    },
+  });
   return history(ctx, row);
 }
 
 async function orderInvoice(ctx: Context, order: WorkRecord) {
   const { tx } = ctx;
   const existing = await tx.workRecord.findMany({
-    where: { organizationId: order.organizationId, sourceId: order.id, kind: "invoices", status: {not: "void"} },
+    where: {
+      organizationId: order.organizationId,
+      sourceId: order.id,
+      kind: "invoices",
+      status: "issued",
+    },
   });
   if (existing.length) {
-    check(existing.length === 1 && existing[0].status === "issued" && toMoney(existing[0]).eq(toMoney(order)),
-      "Resolve partial or draft invoices with Finance before recording payment.");
+    check(
+      existing.length === 1 && toMoney(existing[0]).eq(toMoney(order)),
+      "Resolve partial invoices with Finance before recording payment.",
+    );
     return existing[0];
   }
   check(order.status === "confirmed", "No issued invoice for this order.");
+  check(
+    !(await tx.workRecord.count({
+      where: {
+        organizationId: order.organizationId,
+        sourceId: order.id,
+        kind: "invoices",
+        status: "draft",
+      },
+    })),
+    "Resolve the draft invoice with Finance before recording payment.",
+  );
   const { lines, totals } = await invoiceItems(tx, order, new Map());
   const f = fieldsOf(order);
   check(toMoney(order).eq(totals.total), "Review the order amount before billing.");
-  const draft = await orderChild(ctx, order, "invoices", {
-    ...totals, customer: f.customer || "", address: f.address || "", terms: f.terms || "",
-  }, order.title, totals.total);
+  const draft = await orderChild(
+    ctx,
+    order,
+    "invoices",
+    {
+      ...totals,
+      customer: f.customer || "",
+      address: f.address || "",
+      terms: f.terms || "",
+      dueOnDelivery: "yes",
+    },
+    order.title,
+    totals.total,
+  );
   await putLines(ctx, draft, lines);
   await issueOrPost(ctx, draft, "issued");
-  return update(ctx, draft, {status: "issued", number: await numberFor(ctx, "invoices-issued", "INV"), effectiveAt: new Date()});
+  return update(ctx, draft, {
+    status: "issued",
+    number: await numberFor(ctx, "invoices-issued", "INV"),
+    effectiveAt: new Date(),
+  });
 }
 
 async function recordOrderPayment(ctx: Context, input: Values) {
   const { tx, member } = ctx;
   const order = await target(ctx, "orders", input, "create");
   const advance = input.next === "advance_received";
-  check(order.ownerId === member.id && order.status === (advance ? "confirmed" : "completed"),
-    "Only the assigned salesperson can record payment at this stage.");
-  const quote = await sourceFor(ctx, {sourceId: order.sourceId!}, ["quotes"]);
+  check(
+    order.ownerId === member.id && order.status === (advance ? "confirmed" : "completed"),
+    "Only the assigned salesperson can record payment at this stage.",
+  );
+  const quote = await sourceFor(ctx, { sourceId: order.sourceId! }, ["quotes"]);
   check(quote.status === "accepted", "Customer acceptance is required.");
   const amount = checkedMoney(input.amount);
   const code = text.parse(input.code);
   const method = text.parse(input.method);
-  check(modules.payments.fields.find((field) => field.name === "method")!.options!.includes(method),
-    "Choose a payment method.");
+  check(
+    modules.payments.fields.find((field) => field.name === "method")!.options!.includes(method),
+    "Choose a payment method.",
+  );
   const invoice = await orderInvoice(ctx, order);
   const before = await balance(tx, invoice);
   check(amount.lte(before.due), "Amount exceeds the outstanding balance.");
   if (advance) check(before.paid.isZero(), "An advance is already recorded. Do not enter it twice.");
   const now = new Date();
-  const received = Temporal.Now.plainDateTimeISO(member.organization.timezone).toString({smallestUnit: "minute"});
-  const payment = await orderChild(ctx, invoice, "payments", {
-    customer: fieldsOf(invoice).customer || "", invoiceNumber: invoice.number,
-    amount: amount.toFixed(2), method, code, received,
-  }, (advance ? "Advance" : "Payment") + " · " + order.number, amount.toFixed(2));
+  const received = Temporal.Now.plainDateTimeISO(member.organization.timezone).toString({
+    smallestUnit: "minute",
+  });
+  const payment = await orderChild(
+    ctx,
+    invoice,
+    "payments",
+    {
+      customer: fieldsOf(invoice).customer || "",
+      invoiceNumber: invoice.number,
+      amount: amount.toFixed(2),
+      method,
+      code,
+      received,
+    },
+    (advance ? "Advance" : "Payment") + " · " + order.number,
+    amount.toFixed(2),
+  );
   await issueOrPost(ctx, payment, "posted");
-  const receipt = await update(ctx, payment, {status: "posted", effectiveAt: now,
-    number: await numberFor(ctx, "payments-posted", "RCP")});
+  const receipt = await update(ctx, payment, {
+    status: "posted",
+    effectiveAt: now,
+    number: await numberFor(ctx, "payments-posted", "RCP"),
+  });
   if (advance) {
     const f = fieldsOf(order);
-    const project = await orderChild(ctx, order, "projects", {
-      start: received.slice(0,10), priority: "normal", criteria: f.terms || order.title,
-      tasks: "Deliver the agreed scope", handover: order.number, customer: f.customer || "",
-    }, order.title);
-    await update(ctx, order, {status:"handed_over", fields:{
-      ...f, advanceReceived: amount.toFixed(2), invoiceNumber: invoice.number,
-      advanceReceipt: receipt.number, operationsProject: project.number,
-    }});
+    const items = await tx.documentLine.findMany({
+      where: { organizationId: order.organizationId, documentId: order.id },
+      select: { quantity: true, description: true },
+      orderBy: { position: "asc" },
+    });
+    const project = await orderChild(
+      ctx,
+      order,
+      "projects",
+      {
+        start: received.slice(0, 10),
+        priority: "normal",
+        criteria: f.terms || order.title,
+        tasks: items.map((item) => item.quantity.toString() + " × " + item.description).join("\n"),
+        handover: order.number,
+        customer: f.customer || "",
+      },
+      order.title,
+    );
+    await update(ctx, order, {
+      status: "handed_over",
+      fields: {
+        ...f,
+        advanceReceived: amount.toFixed(2),
+        invoiceNumber: invoice.number,
+        advanceReceipt: receipt.number,
+        operationsProject: project.number,
+      },
+    });
   } else {
-    await update(ctx, order, {fields:{ ...fieldsOf(order), lastReceipt: receipt.number }}, undefined, "payment");
+    await update(
+      ctx,
+      order,
+      { fields: { ...fieldsOf(order), lastReceipt: receipt.number } },
+      undefined,
+      "payment",
+    );
     await syncCollection(ctx, order, invoice);
   }
   return recordPath("orders", order.id);
@@ -569,25 +659,52 @@ async function recordOrderPayment(ctx: Context, input: Values) {
 async function syncCollection(ctx: Context, order: WorkRecord, invoice: WorkRecord) {
   const { tx } = ctx;
   const { due } = await balance(tx, invoice);
-  const task = await tx.workRecord.findFirst({where:{
-    organizationId: order.organizationId, sourceId: order.id, kind: "followups",
-    fields:{path:["collectionInvoice"], equals:invoice.id}, status:{in:["open","in_progress"]},
-  }});
+  const task = await tx.workRecord.findFirst({
+    where: {
+      organizationId: order.organizationId,
+      sourceId: order.id,
+      kind: "followups",
+      fields: { path: ["collectionInvoice"], equals: invoice.id },
+      status: { in: ["open", "in_progress"] },
+    },
+  });
   if (due.lte(0)) {
-    if (task) await update(ctx, task, {status:"completed", effectiveAt:new Date(),
-      fields:{...fieldsOf(task), outcome:"Balance settled"}});
+    if (task)
+      await update(ctx, task, {
+        status: "completed",
+        effectiveAt: new Date(),
+        fields: { ...fieldsOf(task), outcome: "Balance settled" },
+      });
     return;
   }
-  const title = "Collect LKR " + due.toFixed(2) + " · " + order.number + " · " + (fieldsOf(order).customer || order.title);
+  const title =
+    "Collect LKR " +
+    due.toFixed(2) +
+    " · " +
+    order.number +
+    " · " +
+    (fieldsOf(order).customer || order.title);
   if (task) {
-    await update(ctx, task, {title: title.slice(0,255)});
+    await update(ctx, task, { title: title.slice(0, 255) });
     return;
   }
-  await orderChild(ctx, order, "followups", {
-    type:"payment reminder", priority:"high", collectionInvoice:invoice.id,
-    due: Temporal.Now.plainDateTimeISO(ctx.member.organization.timezone).toString({smallestUnit:"minute"}),
-    notes:"Operations completed the project. Open the order to record the remaining payment.",
-  }, title.slice(0,255), undefined, new Date());
+  await orderChild(
+    ctx,
+    order,
+    "followups",
+    {
+      type: "payment reminder",
+      priority: "high",
+      collectionInvoice: invoice.id,
+      due: Temporal.Now.plainDateTimeISO(ctx.member.organization.timezone).toString({
+        smallestUnit: "minute",
+      }),
+      notes: "Operations completed the project. Open the order to record the remaining payment.",
+    },
+    title.slice(0, 255),
+    undefined,
+    new Date(),
+  );
 }
 
 export async function commercialWrite(ctx: Context, form: FormData) {
@@ -596,7 +713,7 @@ export async function commercialWrite(ctx: Context, form: FormData) {
   const { kind, next } = input;
   const { organizationId, organization } = member;
   if (input.action === "save") return save(ctx, form, input);
-  if (kind === "orders" && ["advance_received","balance_received"].includes(next))
+  if (kind === "orders" && ["advance_received", "balance_received"].includes(next))
     return recordOrderPayment(ctx, input);
   const decision = kind !== "quotes" && ["approved", "rejected"].includes(next);
   const row = await target(ctx, kind, input, decision ? "approve" : "update");
@@ -619,7 +736,10 @@ export async function commercialWrite(ctx: Context, form: FormData) {
   const changes: Prisma.WorkRecordUncheckedUpdateInput = { status: next, fields: f };
   if (kind === "orders" && next === "handed_over") {
     const invoice = await orderInvoice(ctx, row);
-    check((await balance(tx, invoice)).paid.gt(0), "Record the advance before handing over to Operations.");
+    check(
+      (await balance(tx, invoice)).paid.gt(0),
+      "Record the advance before handing over to Operations.",
+    );
   }
   if (kind === "orders" && next === "completed")
     check(!f.operationsProject, "Operations must complete the linked project.");
@@ -627,19 +747,39 @@ export async function commercialWrite(ctx: Context, form: FormData) {
     if (row.status === "active" && next === "closed")
       check(f.handover, "Submit the completed tasks for acceptance first.");
     if (f.handover) {
-      check(!["cancelled","awaiting_acceptance"].includes(next), "Complete or pause the assigned project.");
+      check(
+        !["cancelled", "awaiting_acceptance"].includes(next),
+        "Complete or pause the assigned project.",
+      );
       const order = await tx.workRecord.findFirstOrThrow({
-        where: { id:row.sourceId!, organizationId, kind:"orders", status:"handed_over" },
+        where: { id: row.sourceId!, organizationId, kind: "orders", status: "handed_over" },
       });
       check(fieldsOf(order).operationsProject === row.number, "Project does not match the handover.");
       const invoice = await orderInvoice(ctx, order);
       if (next === "active") {
-        check((await balance(tx, invoice)).paid.gt(0), "The advance must be received before work starts.");
+        check(
+          (await balance(tx, invoice)).paid.gt(0),
+          "The advance must be received before work starts.",
+        );
         if (row.status === "pending") changes.ownerId = member.id;
       }
       if (next === "closed") {
-        f.completed = "0";
-        await update(ctx, order, {status:"completed"});
+        f.completed = f.tasks
+          .split("\n")
+          .map((_, index) => index)
+          .join(",");
+        if (fieldsOf(invoice).dueOnDelivery && !invoice.dueAt)
+          await update(
+            ctx,
+            invoice,
+            {
+              dueAt: localTime(today, organization.timezone),
+              fields: { ...fieldsOf(invoice), due: today },
+            },
+            undefined,
+            "delivered",
+          );
+        await update(ctx, order, { status: "completed" });
         await syncCollection(ctx, order, invoice);
       }
     }
@@ -663,10 +803,7 @@ export async function commercialWrite(ctx: Context, form: FormData) {
     f.submittedVersion = String(row.version + 1);
     f.approvalDigest = await approvalDigest(tx, row);
   }
-  if (
-    decision ||
-    (kind !== "quotes" && row.status === "approved" && next !== "cancelled")
-  ) {
+  if (decision || (kind !== "quotes" && row.status === "approved" && next !== "cancelled")) {
     check(
       f.approvalDigest === (await approvalDigest(tx, row)),
       "Submitted content changed. Request a new review.",
@@ -692,8 +829,7 @@ export async function commercialWrite(ctx: Context, form: FormData) {
     f.decidedAt = now.toISOString();
   }
   if (kind === "quotes") {
-    if (next !== "draft")
-      for (const key of reviewFields) delete f[key];
+    if (next !== "draft") for (const key of reviewFields) delete f[key];
     if (["sent", "accepted"].includes(next)) {
       check(f.due >= today, "The quote has expired.");
       f[next + "Evidence"] = text.parse(input.evidence);
@@ -862,10 +998,16 @@ export async function commercialWrite(ctx: Context, form: FormData) {
   if (next === "acknowledged")
     check(row.ownerId === member.id, "Only the employee may acknowledge this review.");
   await update(ctx, row, changes, reason);
-  if ((kind === "payments" && ["posted","reversed"].includes(next)) ||
-      (kind === "credit-notes" && next === "issued")) {
-    const invoice = await tx.workRecord.findFirstOrThrow({ where: { organizationId, id:row.sourceId!, kind:"invoices" } });
-    const order = await tx.workRecord.findFirst({ where: { organizationId, id:invoice.sourceId!, kind:"orders", status:"completed" } });
+  if (
+    (kind === "payments" && ["posted", "reversed"].includes(next)) ||
+    (kind === "credit-notes" && next === "issued")
+  ) {
+    const invoice = await tx.workRecord.findFirstOrThrow({
+      where: { organizationId, id: row.sourceId!, kind: "invoices" },
+    });
+    const order = await tx.workRecord.findFirst({
+      where: { organizationId, id: invoice.sourceId!, kind: "orders", status: "completed" },
+    });
     if (order && fieldsOf(order).operationsProject) await syncCollection(ctx, order, invoice);
   }
   return back;

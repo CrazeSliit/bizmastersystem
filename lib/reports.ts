@@ -219,6 +219,10 @@ export async function report(
         const due = new Amount(amount).minus(credited).minus(paymentsById.get(record.id) || 0);
         if (type === "invoice-summary") add(f.net, f.tax, amount, credited.toFixed(2), due.toFixed(2));
         else if (due.gt(0)) {
+          if (!f.due) {
+            add("On delivery", due.toFixed(2), 0, "Current");
+            break;
+          }
           const days = Math.max(
             0,
             until.since(Temporal.PlainDate.from(f.due), { largestUnit: "day" }).days,

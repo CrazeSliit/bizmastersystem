@@ -1,5 +1,16 @@
 # Workspace API
 
+## Customer acceptance and delivery
+
+Use the authenticated action endpoint and version checks below for each step.
+
+1. Record customer confirmation on the quote with `actions/accept` and `evidence`. Draft, sent and previously submitted quotes support direct customer acceptance. Lead quotes create a confirmed order. Renewal quotes retain the renewal workflow.
+2. On the assigned salesperson's order, use `actions/advance_received` with the actual `amount`, `method` and unique payment reference `code`. This issues or reuses the full invoice, posts a receipt, and sends the order to the shared Projects list.
+3. Operations uses `actions/start` and then `actions/close` with delivery `evidence` on the project. Any unpaid balance creates a payment reminder for the order owner.
+4. On the completed order use `actions/balance_received` with the same payment fields for each new receipt. The reminder updates after partial payments and closes at zero balance.
+
+## Requests
+
 The browser UI uses server-rendered queries and server actions. JSON clients in the same application can use the routes below. The typed inputs and response envelopes are in [lib/api-contract.ts](lib/api-contract.ts). This is a subset of section 8 of the architecture.
 
 Use the signed-in browser session after MFA. A write must send JSON from the exact configured application origin and a fresh UUID in `Idempotency-Key`. Keep the key and body for a retry. On an edit or action also send the current `expectedVersion` or a quoted integer in `If-Match`. Use decimal strings for quantities and money. Supplying totals, tenant or actor IDs fails validation.

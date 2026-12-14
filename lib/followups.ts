@@ -93,6 +93,7 @@ export async function stageSuggestions(db: Tx, member: Member, offset = 0) {
           {
             OR: Object.entries(steps).map(([kind, actions]) => ({
               kind,
+              ...(kind === "invoices" ? { dueAt: { not: null } } : {}),
               status: { in: Object.keys(actions) },
             })),
           },

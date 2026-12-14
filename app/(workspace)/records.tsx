@@ -6,7 +6,7 @@ import { can, orgAccess, type Member } from "@/lib/access";
 import { ImportCustomers } from "./import";
 import { ProductName } from "./product-name";
 import { nextStep, stageSuggestions, suggestionSize } from "@/lib/followups";
-import { modules, recordPath, editable, requiredReason } from "@/lib/modules";
+import { modules, recordPath, editable, requiredReason, displayStage } from "@/lib/modules";
 import { scope, visible, localTime, assignable, type Values } from "@/lib/records";
 import type { WorkRecord, Prisma } from "@/lib/generated/prisma/client";
 import {
@@ -23,7 +23,7 @@ import {
   type Params,
 } from "./shared";
 import { Form } from "./controls";
-import { Document, ExtraFields, ProjectTasks } from "./commercial";
+import { Document, ExtraFields, ProjectTasks, OrderPayment } from "./commercial";
 import { Conversation } from "./conversation";
 import { money } from "@/lib/pricing";
 
@@ -38,6 +38,12 @@ const derivedLabels: Values = {
   priceLists: "Price lists",
   packageNumber: "Package",
   invoiceNumber: "Invoice",
+  advanceReceived: "Advance received (LKR)",
+  advanceReceipt: "Advance receipt",
+  lastReceipt: "Latest receipt",
+  operationsProject: "Operations project",
+  handover: "Sales order",
+  customer: "Customer",
   acceptedEvidence: "Acceptance evidence",
   sentEvidence: "Delivery evidence",
   closedEvidence: "Sign-off",
@@ -241,9 +247,7 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
             )}
           </div>
           <ExtraFields member={member} kind={kind} row={row} sourceId={params.source} />
-          {["prospects", "leads"].includes(kind) && can(member, "followups.create") && (
-            <FollowFields />
-          )}
+          {["prospects", "leads"].includes(kind) && can(member, "followups.create") && <FollowFields />}
           <p>Times use {member.organization.timezone}.</p>
           {!row && (
             <label className="check">
@@ -259,15 +263,22 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
 function Transition({ member, row, next }: { member: Member; row: WorkRecord; next: string }) {
   const convert = next === "converted";
   const complete = row.kind === "followups" && next === "completed";
-  const title = convert
-    ? "Convert to lead"
-    : next === "open"
-      ? "Reopen"
-      : next === "sent"
-        ? "Record external delivery"
-        : next === "generate"
-          ? "Generate renewal"
-          : label(next);
+  const title =
+    row.kind === "quotes" && next === "accepted"
+      ? "Record customer acceptance"
+      : row.kind === "projects" && next === "active"
+        ? "Start project"
+        : row.kind === "projects" && next === "closed"
+          ? "Complete project"
+          : convert
+            ? "Convert to lead"
+            : next === "open"
+              ? "Reopen"
+              : next === "sent"
+                ? "Record external delivery"
+                : next === "generate"
+                  ? "Generate renewal"
+                  : label(next);
   return (
     <details key={next}>
       <summary>{title}</summary>
@@ -282,7 +293,15 @@ function Transition({ member, row, next }: { member: Member; row: WorkRecord; ne
         <input type="hidden" name="next" value={next} />
         {requiredReason.includes(next) && <Field name="reason" label="Reason" required />}
         {["sent", "accepted", "closed", "paid", "handed_over", "reconciled"].includes(next) && (
-          <Field name="evidence" label="Name, date and evidence reference" required />
+          <Field
+            name="evidence"
+            label={
+              row.kind === "quotes" && next === "accepted"
+                ? "Customer name, confirmation date and reference"
+                : "Name, date and evidence reference"
+            }
+            required
+          />
         )}
         {convert && (
           <>
@@ -377,7 +396,17 @@ async function Detail({ member, kind, row }: { member: Member; kind: string; row
   const next = (
     kind === "followups" && editable(kind, row.status) ? [...states, "reschedule"] : states
   ).filter((s) => {
-    if (["approved", "rejected"].includes(s))
+    if (kind === "followups" && values.collectionInvoice && !["in_progress", "reschedule"].includes(s))
+      return false;
+    if (
+      kind === "projects" &&
+      (values.handover
+        ? ["cancelled", "awaiting_acceptance"].includes(s)
+        : row.status === "active" && s === "closed")
+    )
+      return false;
+    if (kind === "orders" && s === "completed" && values.operationsProject) return false;
+    if (kind !== "quotes" && ["approved", "rejected"].includes(s))
       return !!approve && values.requester !== member.id && row.createdBy !== member.id;
     if (s === "acknowledged") return row.ownerId === member.id && edit;
     if (kind === "evaluations" && !orgAccess(member, "evaluations.update")) return false;
@@ -387,8 +416,8 @@ async function Detail({ member, kind, row }: { member: Member; kind: string; row
     <>
       <Link href={recordPath(kind)}>← {mod.label}</Link>
       <Heading title={row.title}>
-        <Badge status={row.status} />
-        {!!edit && editable(kind, row.status) && (
+        <Badge status={displayStage(kind, row.status)} />
+        {!!edit && editable(kind, row.status) && !values.collectionInvoice && (
           <Link href={recordPath(kind, row.id) + "/edit"} className="secondary">
             Edit
           </Link>
@@ -406,6 +435,15 @@ async function Detail({ member, kind, row }: { member: Member; kind: string; row
             </Link>
           ))}
       </div>
+      {kind === "orders" && can(member, "orders.create") && <OrderPayment row={row} member={member} />}
+      {kind === "followups" &&
+        values.collectionInvoice &&
+        row.sourceId &&
+        links.some((r) => r.id === row.sourceId) && (
+          <Link className="primary" href={recordPath("orders", row.sourceId)}>
+            Open order and record payment
+          </Link>
+        )}
       <div className="detail">
         <Card title={row.number}>
           <dl>
@@ -414,7 +452,9 @@ async function Detail({ member, kind, row }: { member: Member; kind: string; row
               .map((f) => (
                 <div key={f.name}>
                   <dt>{f.label}</dt>
-                  <dd>{values[f.name]}</dd>
+                  <dd className={f.type === "textarea" ? "whitespace-pre-line" : undefined}>
+                    {values[f.name]}
+                  </dd>
                 </div>
               ))}
             {row.amount !== null && (
@@ -471,7 +511,9 @@ async function Detail({ member, kind, row }: { member: Member; kind: string; row
           </Card>
         </div>
       </div>
-      {kind === "projects" && row.status === "active" && !!edit && <ProjectTasks row={row} />}
+      {kind === "projects" && !values.handover && row.status === "active" && !!edit && (
+        <ProjectTasks row={row} />
+      )}
       <Document row={row} member={member} />
       <Conversation row={row} write={!!edit} />
       <Card title="Timeline">
@@ -516,7 +558,7 @@ async function StageFollowups({ member, params }: Pick<View, "member" | "params"
             <div>
               <div className="row">
                 <strong>{label(modules[item.kind].singular)}</strong>
-                <Badge status={item.status} />
+                <Badge status={displayStage(item.kind, item.status)} />
               </div>
               <Link href={recordPath(item.kind, item.id)}>
                 {item.number} · {item.title}
@@ -654,7 +696,7 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
             <option value="">All statuses</option>
             {statuses.map((s) => (
               <option value={s} key={s}>
-                {label(s)}
+                {label(displayStage(kind, s))}
               </option>
             ))}
           </select>
@@ -705,7 +747,7 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
             <div className="row">
               {groups.map((g) => (
                 <span className="badge" key={g.status}>
-                  {label(g.status)} · {g._count} {mod.money && money(g._sum.amount)}
+                  {label(displayStage(kind, g.status))} · {g._count} {mod.money && money(g._sum.amount)}
                 </span>
               ))}
             </div>
@@ -726,7 +768,7 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
                   status={
                     kind === "followups" && r.dueAt && r.dueAt < new Date() && editable(kind, r.status)
                       ? "overdue"
-                      : r.status
+                      : displayStage(kind, r.status)
                   }
                 />,
                 ...(kind === "followups"
@@ -735,7 +777,7 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
                         .filter((s) => s.id === r.sourceId)
                         .map((s) => (
                           <Link key={s.id} href={recordPath(s.kind, s.id)}>
-                            {s.number} · {label(s.status)}
+                            {s.number} · {label(displayStage(s.kind, s.status))}
                           </Link>
                         )),
                     ]

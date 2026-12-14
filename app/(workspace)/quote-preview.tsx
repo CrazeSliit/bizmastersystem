@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import type { DocumentLine, WorkRecord } from "@/lib/generated/prisma/client";
 import type { Values } from "@/lib/records";
-import { recordPath } from "@/lib/modules";
+import { displayStage, recordPath } from "@/lib/modules";
 import { Letterhead } from "../brand";
 import { Print } from "./controls";
 import styles from "./quote-preview.module.css";
@@ -29,7 +29,7 @@ export function QuotePreview({
   const date = (value: Date, timeZone: string) =>
     value.toLocaleDateString("en-GB", { dateStyle: "medium", timeZone });
   return (
-    <div className="document-preview stack">
+    <div className={`document-preview stack ${styles.preview}`}>
       <div className={`no-print between ${styles.actions}`}>
         <Link href={recordPath(row.kind, row.id)}>
           <ArrowLeft />
@@ -44,7 +44,7 @@ export function QuotePreview({
             <div>
               <div className={styles.title}>
                 <h1>Quotation</h1>
-                <span>{row.status.replaceAll("_", " ")}</span>
+                <span>{displayStage(row.kind, row.status).replaceAll("_", " ")}</span>
               </div>
               <p>
                 {row.number} · v{row.version}
@@ -139,10 +139,10 @@ export function QuotePreview({
               <p>{f.terms}</p>
             </div>
           </div>
-          <div className={styles.footer}>
+          <footer className={styles.footer}>
             <strong>{organization.legalName}</strong>
             <span>{row.number}</span>
-          </div>
+          </footer>
         </div>
       </article>
     </div>

@@ -269,6 +269,9 @@ try {
   await page.getByRole("heading", { name: "Activities", exact: true }).waitFor();
   assert.equal(await page.locator('a[href*="/sales/activities/new"]').count(), 0);
   const quote = await db.workRecord.findFirstOrThrow({ where: { kind: "quotes", status: "draft" } });
+  await page.goto(origin + "/quotes/" + quote.id);
+  await page.locator("summary").filter({ hasText: "Record customer acceptance" }).waitFor();
+  assert.equal(await page.locator("summary").filter({ hasText: "Pending approval" }).count(), 0);
   await page.goto(origin + "/quotes/" + quote.id + "/preview");
   const sheet = page.getByRole("article", { name: "Quotation" });
   await sheet.getByText(quote.number, { exact: true }).waitFor();
@@ -277,13 +280,37 @@ try {
   for (const width of [1400, 360]) {
     await page.setViewportSize({ width, height: 920 });
     assert(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    assert(
+      await sheet.evaluate((el) => {
+        const page = el.getBoundingClientRect();
+        const footer = el.querySelector("footer").getBoundingClientRect();
+        return (
+          page.height >= (page.width * 297) / 210 - 1 &&
+          page.bottom - footer.bottom < 25 &&
+          footer.top >= el.querySelector("table").getBoundingClientRect().bottom
+        );
+      }),
+    );
     if (process.env.VISUAL_CHECK) await sheet.screenshot({ path: ".next/quote-" + width + ".png" });
   }
   await page.setViewportSize({ width: 1400, height: 920 });
   await page.emulateMedia({ media: "print" });
   assert.equal(await page.getByText("Print or save PDF").isVisible(), false);
-  const pdf = await page.pdf({ format: "A4", printBackground: true });
+  const pdf = await page.pdf({
+    format: "A4",
+    printBackground: true,
+    path: process.env.VISUAL_CHECK ? ".next/quotation.pdf" : undefined,
+  });
   assert.equal(pdf.toString("latin1").match(/\/Type \/Page\b/g)?.length, 1);
+  await sheet.locator("tbody").evaluate((body) => {
+    for (let i = 0; i < 45; i++) body.append(body.rows[0].cloneNode(true));
+  });
+  const longPdf = await page.pdf({
+    format: "A4",
+    printBackground: true,
+    path: process.env.VISUAL_CHECK ? ".next/quotation-long.pdf" : undefined,
+  });
+  assert(longPdf.toString("latin1").match(/\/Type \/Page\b/g).length > 1);
   await page.emulateMedia({ media: "screen" });
   const issued = await db.workRecord.findFirstOrThrow({ where: { kind: "invoices", status: "issued" } });
   await page.goto(origin + "/invoices/" + issued.id + "/preview");

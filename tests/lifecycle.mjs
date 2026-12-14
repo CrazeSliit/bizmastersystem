@@ -137,14 +137,8 @@ export async function lifecycle(db) {
   async function approve(row) {
     const pending = await move(row, "pending_approval");
     assert.match(pending.fields.approvalDigest, /^[a-f0-9]{64}$/);
-    if (row.kind === "quotes") await assert.rejects(move(pending, "approved"));
-    else await assert.rejects(move(pending, "approved"), /different approver/);
-    return move(
-      pending,
-      "approved",
-      {},
-      row.kind === "quotes" ? manager : responsible(row.kind) === finance ? checker : reviewer,
-    );
+    await assert.rejects(move(pending, "approved"), /different approver/);
+    return move(pending, "approved", {}, responsible(row.kind) === finance ? checker : reviewer);
   }
   const task = await save("followups", {
     sourceId: lead.id,
@@ -218,8 +212,8 @@ export async function lifecycle(db) {
   async function accept(sourceId) {
     const quote = await save("quotes", { sourceId, packageId: bundle.id, terms: "Test terms", due });
     assert.equal(quote.amount.toString(), "2200");
-    const approved = await approve(quote);
-    const sent = await move(approved, "sent", { evidence: "Test delivery" });
+    await assert.rejects(move(quote, "pending_approval"), /Invalid transition/);
+    const sent = await move(quote, "sent", { evidence: "Test delivery" });
     const attempts = await Promise.allSettled(
       [1, 2].map(() => move(sent, "accepted", { evidence: "Test acceptance" })),
     );
@@ -327,6 +321,66 @@ export async function lifecycle(db) {
   );
   await assert.rejects(move(settled, "reversed", { reason: "Test" }), /payout/);
   console.log("Project acceptance, contract activation, renewal and payout checks passed");
+  const opportunity = await save("leads", {
+    sourceId: lead.customerId,
+    title: "Delivery test",
+    amount: "1200",
+    source: "contact",
+    priority: "normal",
+    probability: "80",
+  });
+  const direct = await save("quotes", {
+    sourceId: opportunity.id,
+    product: monthly.id,
+    quantity: "1",
+    terms: "Delivery",
+    due,
+  });
+  // Existing submissions must remain usable after removing the internal quote review.
+  const legacy = await db.workRecord.update({
+    where: { id: direct.id },
+    data: { status: "pending_approval", fields: { ...direct.fields, requester: salesperson.id } },
+  });
+  const delivery = await move(legacy, "accepted", { evidence: "Customer confirmed" });
+  const receipt = { method: "cash", amount: "400", code: randomUUID() };
+  await assert.rejects(move(delivery, "handed_over", { evidence: "Unpaid" }), /advance/);
+  await assert.rejects(move(delivery, "advance_received", receipt, operations), /assigned salesperson/);
+  await assert.rejects(
+    move(delivery, "advance_received", { ...receipt, amount: "1300" }, salesperson),
+    /exceeds/,
+  );
+  const handed = await move(delivery, "advance_received", receipt, salesperson);
+  assert.equal(handed.status, "handed_over");
+  await assert.rejects(move(delivery, "advance_received", receipt, salesperson));
+  const linked = (kind) => db.workRecord.findFirstOrThrow({ where: { kind, sourceId: delivery.id } });
+  const bill = await linked("invoices");
+  assert.equal((await balance(db, bill)).due.toString(), "800");
+  const shared = await linked("projects");
+  assert.match(shared.fields.tasks, /Monthly service/);
+  assert.equal(
+    await db.workRecord.count({ where: { ...scope(operations, "projects"), id: shared.id } }),
+    1,
+  );
+  assert.equal(await db.workRecord.count({ where: { kind: "followups", sourceId: delivery.id } }), 0);
+  const started = await move(shared, "active");
+  await move(started, "closed", { evidence: "Delivered" });
+  const collection = await linked("followups");
+  await assert.rejects(move(collection, "completed", { outcome: "Paid" }), /Record the payment/);
+  assert.equal(collection.ownerId, salesperson.id);
+  assert.match(collection.title, /800.00/);
+  const finished = await fetchRow(delivery.id);
+  assert.equal(finished.status, "completed");
+  const partial = await move(
+    finished,
+    "balance_received",
+    { ...receipt, code: randomUUID() },
+    salesperson,
+  );
+  assert.match((await fetchRow(collection.id)).title, /400.00/);
+  await move(partial, "balance_received", { ...receipt, code: randomUUID() }, salesperson);
+  assert.equal((await fetchRow(collection.id)).status, "completed");
+  assert.equal((await balance(db, bill)).due.toString(), "0");
+  console.log("Customer acceptance, advance, shared project and salesperson collection passed");
   const second = await db.user.create({
     data: {
       organizationId,

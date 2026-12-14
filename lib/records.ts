@@ -357,6 +357,10 @@ export async function crmWrite(ctx: Context, form: FormData) {
     const effectiveAt = fields.occurred ? localTime(fields.occurred, zone) : null;
     check(!effectiveAt || effectiveAt <= new Date(), "Use a follow-up for a future activity.");
     if (kind === "followups") {
+      check(
+        !(row?.fields as Values | undefined)?.collectionInvoice,
+        "Use Reschedule for payment reminders.",
+      );
       check(dueAt && dueAt > new Date(), "A future due date is required.");
       if (row) check(row.dueAt?.getTime() === dueAt.getTime(), "Use Reschedule to change the due date.");
     }
@@ -391,6 +395,11 @@ export async function crmWrite(ctx: Context, form: FormData) {
   const row = await target(ctx, kind, input);
   const fields = row.fields as Values;
   const next = input.next;
+  if (kind === "followups" && fields.collectionInvoice)
+    check(
+      ["in_progress", "reschedule"].includes(next),
+      "Record the payment on the order to settle this reminder.",
+    );
   const reason = requiredReason.includes(next) ? text.parse(input.reason) : input.reason?.trim();
   if (kind === "followups" && next === "reschedule") {
     check(["open", "in_progress"].includes(row.status), "Only open tasks can be rescheduled.");

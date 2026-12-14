@@ -52,8 +52,8 @@ export async function verifyApi(client, origin, db) {
   const dashboard = await (await client.get(base + "/dashboard")).json();
   const cards = Object.fromEntries(dashboard.data.map((c) => [c.name, c.value]));
   assert.equal(cards["Receivables"], "LKR 0.00");
-  assert.equal(cards["Net collections"], "LKR 4,400.00");
-  assert.equal(cards["Booked sales"], "LKR 2,000.00");
+  assert.equal(cards["Net collections"], "LKR 5,600.00");
+  assert.equal(cards["Booked sales"], "LKR 3,200.00");
   assert.equal(cards["Win rate"], "100.0%");
   assert((await (await client.get(base + "/reports/invoice-summary")).json()).data.rows.length >= 3);
   const { id: roleId } = await db.role.findFirstOrThrow({ where: { name: "Executive" } });

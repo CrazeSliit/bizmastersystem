@@ -8,10 +8,78 @@ import type { WorkRecord } from "@/lib/generated/prisma/client";
 import { Card, Table, Field, date } from "./shared";
 import { Form, Print } from "./controls";
 import { ItemGrid } from "./items";
-import { recordPath } from "@/lib/modules";
+import { displayStage, modules, recordPath } from "@/lib/modules";
 import Link from "next/link";
 import { Brand, Letterhead } from "../brand";
 import { QuotePreview } from "./quote-preview";
+import { money } from "@/lib/pricing";
+
+export async function OrderPayment({ row, member }: { row: WorkRecord; member: Member }) {
+  if (row.ownerId !== member.id || !["confirmed", "handed_over", "completed"].includes(row.status))
+    return null;
+  const advance = row.status === "confirmed";
+  const db = getDb();
+  const invoice = await db.workRecord.findFirst({
+    where: {
+      organizationId: member.organizationId,
+      kind: "invoices",
+      sourceId: row.id,
+      status: "issued",
+    },
+  });
+  const summary = invoice ? await balance(db, invoice) : null;
+  const due = summary?.due ?? row.amount;
+  if (!due || !row.amount || (invoice && !invoice.amount?.eq(row.amount.toString()))) return null;
+  const collect =
+    due.gt(0) && (advance ? !summary || summary.paid.isZero() : row.status === "completed");
+  const methods = modules.payments.fields.find((field) => field.name === "method")!.options!;
+  return (
+    <Card title={advance ? "Advance payment" : "Payment summary"}>
+      <div className="stats">
+        <div>
+          Order total<strong>{money(row.amount)}</strong>
+        </div>
+        <div>
+          Received<strong>{money(summary?.paid ?? 0)}</strong>
+        </div>
+        <div>
+          Outstanding<strong>{money(due)}</strong>
+        </div>
+      </div>
+      {row.status === "handed_over" && (
+        <p>With Operations. Follow up on any outstanding balance after delivery.</p>
+      )}
+      {collect && (
+        <Form
+          action="transition"
+          id={row.id}
+          version={row.version}
+          label={advance ? "Record advance and send to Operations" : "Record payment"}
+          confirm="Confirm that this payment has been received and the amount and reference are correct."
+        >
+          <input type="hidden" name="kind" value="orders" />
+          <input type="hidden" name="next" value={advance ? "advance_received" : "balance_received"} />
+          {advance && (
+            <p>
+              Recording the advance issues the invoice, posts a receipt and adds this project to the
+              shared Operations list.
+            </p>
+          )}
+          <div className="grid2">
+            <Field
+              label={advance ? "Advance received (LKR)" : "Payment received (LKR)"}
+              name="amount"
+              type="number"
+              required
+            />
+            <Field label="Payment method" name="method" options={methods.map((m) => [m, m])} required />
+          </div>
+          <Field label="Receipt or transaction reference" name="code" required />
+        </Form>
+      )}
+    </Card>
+  );
+}
 
 export async function ExtraFields({
   member,
@@ -191,7 +259,8 @@ export async function Document({
           <div className="between">
             {!preview && <Brand />}
             <strong>
-              {row.number} · {row.status.toUpperCase()} · v{row.version}
+              {row.number} · {displayStage(row.kind, row.status).replaceAll("_", " ").toUpperCase()} · v
+              {row.version}
             </strong>
           </div>
           <h2>{row.title}</h2>

@@ -435,6 +435,9 @@ export const modules: Record<string, Module> = {
   },
 };
 export const recordPath = (kind: string, id?: string) => "/" + modules[kind].path + (id ? "/" + id : "");
+export function displayStage(kind: string, status: string) {
+  return kind === "quotes" && status === "pending_approval" ? "customer_decision" : status;
+}
 export const editable = (kind: string, status: string) =>
   (
     ({
