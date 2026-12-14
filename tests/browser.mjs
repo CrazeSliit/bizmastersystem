@@ -224,7 +224,15 @@ try {
   assert.deepEqual(prospect.fields, { source: "observation", priority: "normal" });
   await page.goto(origin + "/followups");
   await page.getByText("Make first contact").waitFor();
+  const categories = page.getByRole("navigation", { name: "Follow-up categories" });
+  for (const name of ["Prospecting", "Leads", "Quotations", "Payments"])
+    assert.equal(await categories.getByRole("link", { name: new RegExp(name) }).count(), 1);
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await categories.getByRole("link", { name: /Payments/ }).click();
+  await page.waitForURL("**/followups?section=payments");
+  assert.equal(await page.getByText("Make first contact").count(), 0);
+  await categories.getByRole("link", { name: /Prospecting/ }).click();
+  await page.waitForURL("**/followups?section=prospecting");
   await page.getByRole("link", { name: "Schedule follow-up for " + prospect.number }).click();
   assert.equal(await page.getByLabel("Related record").inputValue(), prospect.id);
   assert.match(await page.locator('input[name="title"]').inputValue(), /Make first contact/);

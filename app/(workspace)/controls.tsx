@@ -1,9 +1,68 @@
 "use client";
 import Link from "next/link";
-import { startTransition, useActionState, useEffect, useRef, useState, type ReactNode } from "react";
-import { PanelLeft, Menu, X, LogOut, Printer, LoaderCircle, Check } from "lucide-react";
+import {
+  startTransition,
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+  useTransition,
+  type ReactNode,
+} from "react";
+import {
+  PanelLeft,
+  Menu,
+  X,
+  LogOut,
+  Printer,
+  LoaderCircle,
+  Check,
+  Moon,
+  Sun,
+} from "lucide-react";
 import { post } from "../(auth)/form";
-import { mutate } from "./mutate";
+import { mutate, saveTheme } from "./mutate";
+
+export function ThemeToggle() {
+  const [pending, transition] = useTransition();
+  const [error, setError] = useState(false);
+  return (
+    <>
+      {(["dark", "light"] as const).map((theme) => {
+        const label = `Switch to ${theme} mode`;
+        const Icon = theme === "dark" ? Moon : Sun;
+        return (
+          <button
+            key={theme}
+            type="button"
+            className={`icon switch-to-${theme}`}
+            aria-label={label}
+            title={label}
+            disabled={pending}
+            onClick={() => {
+              setError(false);
+              transition(async () => {
+                try {
+                  await saveTheme(theme);
+                } catch {
+                  setError(true);
+                }
+              });
+            }}
+          >
+            {pending ? <LoaderCircle className="animate-spin" /> : <Icon />}
+          </button>
+        );
+      })}
+      {error && (
+        <span role="alert" className="theme-error">
+          Could not save theme. Try again.
+        </span>
+      )}
+    </>
+  );
+}
+
 export function PaymentAmount({ due, advance }: { due: string; advance: boolean }) {
   const [amount, setAmount] = useState("");
   return (

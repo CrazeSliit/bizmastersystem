@@ -90,9 +90,17 @@ async function invoiceBalances(
   return balances;
 }
 
-export async function stageSuggestions(db: Tx, member: Member, offset = 0, section?: Section, mine = false) {
+export async function stageSuggestions(
+  db: Tx,
+  member: Member,
+  offset = 0,
+  section?: Section,
+  mine = false,
+) {
   if (!can(member, "followups.view")) return [];
-  const kinds = (section?.kinds ?? Object.keys(steps)).filter(kind => steps[kind] && can(member, kind + ".view"));
+  const kinds = (section?.kinds ?? Object.keys(steps)).filter(
+    (kind) => steps[kind] && can(member, kind + ".view"),
+  );
   if (!kinds.length) return [];
   const tasks = scope(member, "followups");
   const results = [];

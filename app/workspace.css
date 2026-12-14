@@ -448,6 +448,29 @@ aside.collapsed h3 {
   align-items: center;
   justify-content: space-between;
 }
+.workspace.light .switch-to-light,
+.workspace.dark .switch-to-dark {
+  display: none;
+}
+@media (prefers-color-scheme: dark) {
+  .workspace.system .switch-to-dark {
+    display: none;
+  }
+}
+@media not all and (prefers-color-scheme: dark) {
+  .workspace.system .switch-to-light {
+    display: none;
+  }
+}
+.theme-error {
+  position: absolute;
+  top: 100%;
+  right: 12px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
 .crumb {
   color: var(--sub);
   text-transform: capitalize;

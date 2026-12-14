@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { auth } from "./auth";
 import { getDb } from "./db";
 import { activeMember } from "./member";
+import { localSeedMember } from "./local-seeds";
 
 export async function currentMember() {
   const session = await auth().api.getSession({ headers: await headers() });
@@ -15,6 +16,7 @@ export async function currentMember() {
     session,
     needsMfa:
       !session.user.twoFactorEnabled &&
+      !localSeedMember(member) &&
       (member.mfaRequired || member.assignments.some((a) => a.role.name === "System administrator")),
   };
 }

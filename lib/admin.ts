@@ -33,6 +33,14 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
         ? { status: "queued", attempts: 0, scheduledAt: new Date(), lastError: null }
         : { status: "cancelled" },
     });
+  } else if (action === "profile.theme") {
+    const theme = z.enum(["light", "dark"]).parse(input.theme);
+    await tx.userPreference.upsert({
+      where: { organizationId_userId: { organizationId, userId: actorId } },
+      create: { ...data, userId: actorId, theme, locale: member.locale, dateFormat: "DD/MM/YYYY" },
+      update: { theme },
+    });
+    path = "/profile";
   } else if (action === "profile.save") {
     const displayName = text.parse(input.name);
     const phone = z.string().trim().max(32).parse(input.phone);

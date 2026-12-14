@@ -2,6 +2,18 @@
 
 A private sales workspace built with Next.js, Prisma, PostgreSQL and Better Auth. See [implementation and test coverage](IMPLEMENTATION.md) for the current limits of the workflows in [the architecture document](sales-system-architecture.md). The [API guide](API.md) covers authenticated requests.
 
+## Persistent local development logins
+
+Run `npm.cmd run dev:local` and open [the local login](http://127.0.0.1:3100/login). The first run starts a private PostgreSQL database, applies migrations and activates four accounts for administration, sales, Tech Hub and Creative Forge. Use `npm.cmd run seed:dev` for setup alone while this server is stopped.
+
+Read the generated passwords in a private PowerShell window.
+
+```powershell
+Get-Content -Raw "$env:LOCALAPPDATA\Bizmaster\dev\users.json" | ConvertFrom-Json | Format-Table email,password
+```
+
+Keep this plaintext file private. Restarting reuses the same database and credentials. Editing the file does not reset a password. Only these four activated identities skip MFA enrollment in this instance. If you explicitly enable two-factor authentication, sign-in still requires it. Ordinary `npm.cmd run dev` continues using your configured database and MFA policy.
+
 ## Temporary administrator for local development
 
 On an empty workspace, `npm.cmd run seed:temp-admin` seeds Bizmaster Solutions and invites `temp-admin@example.invalid` with the System administrator role only. Run `npm.cmd run mail:local` in a private terminal, open that account’s activation link, set a password and enroll MFA. The invitation and access expire together 24 hours after seeding. Rerunning the seed leaves existing users and deadlines unchanged.

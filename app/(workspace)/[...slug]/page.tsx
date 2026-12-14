@@ -6,7 +6,7 @@ import { requireMember } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { Bell, Search, Plus } from "lucide-react";
 import { Navigation } from "../navigation";
-import { SignOut } from "../controls";
+import { SignOut, ThemeToggle } from "../controls";
 import { Admin } from "../admin";
 import { Records, RecordLink } from "../records";
 import { can } from "@/lib/access";
@@ -120,6 +120,7 @@ async function Workspace(props: PageProps<"/[...slug]">) {
                 </div>
               </details>
             )}
+            <ThemeToggle />
             <Link className="icon" href="/notifications" aria-label={unread + " unread notifications"}>
               <Bell />
               {unread || null}

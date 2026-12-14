@@ -59,6 +59,7 @@ export async function Admin({
                 options={["en-LK", "en-GB", "en-US"].map((v) => [v, v])}
               />
               <Field
+                key={member.preferences?.theme || "system"}
                 label="Theme"
                 name="theme"
                 required

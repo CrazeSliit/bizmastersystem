@@ -9,7 +9,7 @@ import { adminWrite } from "../lib/admin.ts";
 import { scope } from "../lib/records.ts";
 import { Temporal } from "@js-temporal/polyfill";
 import { activeMember } from "../lib/member.ts";
-import { stageSuggestions } from "../lib/followups.ts";
+import { stageSuggestions, followupSections, scheduledSection } from "../lib/followups.ts";
 
 export async function lifecycle(db) {
   const getMember = (id) =>
@@ -130,6 +130,11 @@ export async function lifecycle(db) {
   assert.deepEqual(await stageSuggestions(db, salesperson), []);
   let lead = await delegate(original, manager);
   const suggestions = () => stageSuggestions(db, salesperson);
+  const section = (key) => followupSections.find((tab) => tab.key === key);
+  const scheduled = (user, key, id) =>
+    db.workRecord.count({
+      where: { id, AND: [scope(user, "followups"), scheduledSection(section(key))] },
+    });
   assert.deepEqual(
     (await suggestions()).map((item) => item.id),
     [lead.id],
@@ -148,6 +153,8 @@ export async function lifecycle(db) {
     due: due + "T10:00",
   });
   assert.deepEqual(await suggestions(), []);
+  assert.equal(await scheduled(salesperson, "leads", task.id), 1);
+  assert.equal(await scheduled(salesperson, "payments", task.id), 0);
   await db.job.updateMany({
     where: { recordId: task.id },
     data: { scheduledAt: new Date(Date.now() - 60000) },
@@ -438,6 +445,8 @@ export async function lifecycle(db) {
   await move(await move(creative, "active"), "closed", { evidence: "Design delivered" });
   assert.equal(await db.workRecord.count({ where: { kind: "followups", sourceId: delivery.id } }), 1);
   const collection = await linked("followups");
+  assert.equal(await scheduled(salesperson, "payments", collection.id), 1);
+  assert.equal(await scheduled(salesperson, "quotations", collection.id), 0);
   await assert.rejects(move(collection, "completed", { outcome: "Paid" }), /Record the payment/);
   assert.equal(collection.ownerId, salesperson.id);
   assert.match(collection.title, /600.00/);
@@ -479,6 +488,11 @@ export async function lifecycle(db) {
   }
   await access("users.grant", { roleId: role.id, scope: "org" });
   const seller = await activeMember(db, second.authSubject);
+  assert.equal(await scheduled(seller, "payments", collection.id), 0);
+  assert.equal(await scheduled(seller, "leads", task.id), 0);
+  assert.equal(await db.workRecord.count({ where: { ...scope(seller, "quotes"), id: untaxed.id } }), 0);
+  assert.equal(await db.workRecord.count({ where: { ...scope(seller, "orders"), id: delivery.id } }), 0);
+  assert.deepEqual(await stageSuggestions(db, seller, 0, section("quotations")), []);
   const prospect = await save("prospects", {
     source: "referral",
     sourceDetails: "Team referral",
@@ -493,6 +507,11 @@ export async function lifecycle(db) {
     reason: "Follow up",
   });
   assert.equal(assigned.ownerId, seller.id);
+  assert.equal((await stageSuggestions(db, seller, 0, section("prospecting")))[0].id, assigned.id);
+  assert.equal(
+    (await suggestions()).some((item) => item.id === assigned.id),
+    false,
+  );
   const contacted = await move(assigned, "contacted", {}, seller);
   const converted = await Promise.allSettled(
     [1, 2].map(() => move(contacted, "converted", { title: "Separate lead", amount: "100" }, seller)),
