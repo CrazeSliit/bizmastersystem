@@ -22,6 +22,7 @@ import {
 import { Amount, decimal, calculate, anniversary } from "./pricing.ts";
 import { invoiceItems } from "./invoicing.ts";
 import { catalogPrices, validatePublication } from "./catalog.ts";
+import { divisions, divisionFor } from "./operations.ts";
 import type { Tx } from "./identity.ts";
 
 type Line = Omit<DocumentLine, "id" | "organizationId" | "documentId">;
@@ -234,6 +235,9 @@ async function save(ctx: Context, form: FormData, input: Values) {
   }
   if (kind === "products") {
     const previous = row ? fieldsOf(row) : undefined;
+    const division = divisionFor(f.category, f.operationsTeam);
+    check(division, "Choose Tech Hub or Creative Forge for this product.");
+    f.operationsTeam = division;
     if (previous?.unit) f.unit = previous.unit;
     f.project ??= previous?.project ?? "no";
     f.taxRate ??= form.has("taxRate") ? "0" : (previous?.taxRate ?? "0");
@@ -294,6 +298,7 @@ async function save(ctx: Context, form: FormData, input: Values) {
   if (kind === "projects" && source) {
     check(
       source.status === "handed_over" &&
+        !fieldsOf(source).operationsProject &&
         (await tx.documentLine.count({ where: { documentId: source.id, projectRequired: true } })),
       "Choose a handed-over order with a project requirement.",
     );
@@ -484,6 +489,7 @@ async function orderChild(
   title: string,
   amount?: string,
   dueAt?: Date,
+  projectTeamId?: string,
 ) {
   const { organizationId, branchId, teamId, ownerId, customerId, currency } = parent;
   check(organizationId === ctx.member.organizationId, "Invalid order.");
@@ -491,7 +497,7 @@ async function orderChild(
     data: {
       organizationId,
       branchId,
-      teamId,
+      teamId: kind === "projects" ? projectTeamId : teamId,
       ownerId,
       customerId,
       currency,
@@ -566,6 +572,32 @@ async function orderInvoice(ctx: Context, order: WorkRecord) {
   });
 }
 
+export async function deliveryItems(tx: Tx, document: WorkRecord) {
+  const lines = await tx.documentLine.findMany({
+    where: { organizationId: document.organizationId, documentId: document.id },
+    select: { position: true, quantity: true, description: true, product: { select: { fields: true } } },
+    orderBy: { position: "asc" },
+  });
+  const plan = fieldsOf(document).divisionPlan?.split("|");
+  return lines.map(({ product, ...line }, index) => {
+    const fields = product.fields as Values;
+    const division = plan
+      ? divisions.find((d) => d === plan[index])
+      : divisionFor(fields.category || "", fields.operationsTeam);
+    return { ...line, division };
+  });
+}
+
+async function routeItems(tx: Tx, document: WorkRecord, input: Values) {
+  const items = await deliveryItems(tx, document);
+  check(items.length, "This order has no products.");
+  return items.map((item) => {
+    const division = item.division ?? divisions.find((d) => d === input["team-" + item.position]);
+    check(division, "Choose an Operations team for " + item.description + ".");
+    return { ...item, division };
+  });
+}
+
 async function recordOrderPayment(ctx: Context, input: Values) {
   const { tx, member } = ctx;
   const order = await target(ctx, "orders", input, "create");
@@ -614,25 +646,42 @@ async function recordOrderPayment(ctx: Context, input: Values) {
   });
   if (advance) {
     const f = fieldsOf(order);
-    const items = await tx.documentLine.findMany({
-      where: { organizationId: order.organizationId, documentId: order.id },
-      select: { quantity: true, description: true },
-      orderBy: { position: "asc" },
-    });
-    const project = await orderChild(
-      ctx,
-      order,
-      "projects",
-      {
-        start: received.slice(0, 10),
-        priority: "normal",
-        criteria: f.terms || order.title,
-        tasks: items.map((item) => item.quantity.toString() + " × " + item.description).join("\n"),
-        handover: order.number,
-        customer: f.customer || "",
-      },
-      order.title,
-    );
+    const items = await routeItems(tx, order, input);
+    const projectNumbers = [];
+    for (const division of divisions) {
+      const assigned = items.filter((item) => item.division === division);
+      if (!assigned.length) continue;
+      const team = await tx.team.findFirst({
+        where: {
+          organizationId: order.organizationId,
+          branchId: order.branchId,
+          name: division,
+          status: "active",
+          archivedAt: null,
+        },
+        select: { id: true },
+      });
+      check(team, "Set up the " + division + " team for this branch before handover.");
+      const project = await orderChild(
+        ctx,
+        order,
+        "projects",
+        {
+          start: received.slice(0, 10),
+          priority: "normal",
+          criteria: f.terms || order.title,
+          tasks: assigned.map((item) => item.quantity.toString() + " × " + item.description).join("\n"),
+          operationsTeam: division,
+          handover: order.number,
+          customer: f.customer || "",
+        },
+        (division + " · " + order.title).slice(0, 255),
+        undefined,
+        undefined,
+        team.id,
+      );
+      projectNumbers.push(project.number);
+    }
     await update(ctx, order, {
       status: "handed_over",
       fields: {
@@ -640,7 +689,7 @@ async function recordOrderPayment(ctx: Context, input: Values) {
         advanceReceived: amount.toFixed(2),
         invoiceNumber: invoice.number,
         advanceReceipt: receipt.number,
-        operationsProject: project.number,
+        operationsProject: projectNumbers.join(", "),
       },
     });
   } else {
@@ -754,7 +803,8 @@ export async function commercialWrite(ctx: Context, form: FormData) {
       const order = await tx.workRecord.findFirstOrThrow({
         where: { id: row.sourceId!, organizationId, kind: "orders", status: "handed_over" },
       });
-      check(fieldsOf(order).operationsProject === row.number, "Project does not match the handover.");
+      const projects = fieldsOf(order).operationsProject?.split(", ") ?? [];
+      check(projects.includes(row.number), "Project does not match the handover.");
       const invoice = await orderInvoice(ctx, order);
       if (next === "active") {
         check(
@@ -764,10 +814,24 @@ export async function commercialWrite(ctx: Context, form: FormData) {
         if (row.status === "pending") changes.ownerId = member.id;
       }
       if (next === "closed") {
+        f.closedEvidence = text.parse(input.evidence);
         f.completed = f.tasks
           .split("\n")
           .map((_, index) => index)
           .join(",");
+        const completed = await tx.workRecord.count({
+          where: {
+            organizationId,
+            sourceId: order.id,
+            kind: "projects",
+            status: "closed",
+            number: { in: projects },
+          },
+        });
+        if (completed + 1 < projects.length) {
+          await update(ctx, row, changes, undefined, "closed");
+          return back;
+        }
         if (fieldsOf(invoice).dueOnDelivery && !invoice.dueAt)
           await update(
             ctx,
@@ -845,6 +909,7 @@ export async function commercialWrite(ctx: Context, form: FormData) {
       await update(ctx, row, changes);
       const lines = await copyLines(tx, row);
       if (source.kind === "leads") {
+        const items = await routeItems(tx, row, input);
         const order = await create(ctx, {
           kind: "orders",
           title: row.title,
@@ -853,7 +918,11 @@ export async function commercialWrite(ctx: Context, form: FormData) {
           ownerId: source.ownerId,
           branchId: source.branchId,
           amount: toMoney(row).toString(),
-          fields: f,
+          fields: {
+            ...f,
+            divisionPlan: items.map((item) => item.division).join("|"),
+            operationsTeams: [...new Set(items.map((item) => item.division))].join(", "),
+          },
           effectiveAt: now,
         });
         await putLines(ctx, order, lines);

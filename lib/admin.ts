@@ -3,6 +3,7 @@ import { currentGrant } from "./member.ts";
 import { z } from "zod";
 import { invite, staff, type Tx } from "./identity.ts";
 import { canGrantCustomPermission, orgAccess, type Member } from "./permissions.ts";
+import { operationsTeams } from "./operations.ts";
 import { randomUUID } from "node:crypto";
 
 export class InputError extends Error {}
@@ -91,7 +92,10 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
     if (action === "branches.save") {
       if (id)
         await tx.branch.update({ where: { ...where, id }, data: { ...values, updatedBy: actorId } });
-      else await tx.branch.create({ data: { ...values, ...data } });
+      else {
+        const branch = await tx.branch.create({ data: { ...values, ...data } });
+        await tx.team.createMany({ data: operationsTeams(organizationId, branch.id, branch.code) });
+      }
     } else {
       const team = {
         ...values,

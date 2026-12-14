@@ -1,7 +1,8 @@
 import type { Member } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { scope, type Values } from "@/lib/records";
-import { balance } from "@/lib/commerce";
+import { balance, deliveryItems } from "@/lib/commerce";
+import { divisions } from "@/lib/operations";
 import { billable } from "@/lib/invoicing";
 import { catalogPrices } from "@/lib/catalog";
 import type { WorkRecord } from "@/lib/generated/prisma/client";
@@ -13,6 +14,33 @@ import Link from "next/link";
 import { Brand, Letterhead } from "../brand";
 import { QuotePreview } from "./quote-preview";
 import { money } from "@/lib/pricing";
+
+export async function DeliveryPlan({ row }: { row: WorkRecord }) {
+  const items = await deliveryItems(getDb(), row);
+  return (
+    <div className="stack">
+      <h3>Operations teams</h3>
+      {items.map((item) =>
+        item.division ? (
+          <div className="between" key={item.position}>
+            <span>
+              {item.quantity.toString()} × {item.description}
+            </span>
+            <strong>{item.division}</strong>
+          </div>
+        ) : (
+          <Field
+            key={item.position}
+            label={"Team for " + item.description}
+            name={"team-" + item.position}
+            options={divisions.map((team) => [team, team])}
+            required
+          />
+        ),
+      )}
+    </div>
+  );
+}
 
 export async function OrderPayment({ row, member }: { row: WorkRecord; member: Member }) {
   if (row.ownerId !== member.id || !["confirmed", "handed_over", "completed"].includes(row.status))
@@ -61,10 +89,10 @@ export async function OrderPayment({ row, member }: { row: WorkRecord; member: M
           <input type="hidden" name="next" value={advance ? "advance_received" : "balance_received"} />
           {advance && (
             <p>
-              Recording the advance issues the invoice, posts a receipt and adds this project to the
-              shared Operations list.
+              Recording the advance issues one invoice and receipt, then creates a project for each team.
             </p>
           )}
+          {advance && <DeliveryPlan row={row} />}
           <div className="grid2">
             <Field
               label={advance ? "Advance received (LKR)" : "Payment received (LKR)"}

@@ -1,4 +1,5 @@
 import { actions, administration, operations, roleDomains, initialActions } from "../lib/roles.ts";
+import { operationsTeams } from "../lib/operations.ts";
 import { appName, invite } from "../lib/identity.ts";
 import { temporaryAdminEmail } from "../lib/member.ts";
 
@@ -71,6 +72,7 @@ async function initialize(db, details, executive, businessAdmin, temporary) {
       const branch = await tx.branch.create({
         data: { organizationId, name: "Main office", code: "MAIN" },
       });
+      await tx.team.createMany({ data: operationsTeams(organizationId, branch.id, branch.code) });
       await tx.permission.createMany({
         data: [...administration, ...operations].flatMap((domain) =>
           actions.map((action) => ({

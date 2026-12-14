@@ -144,7 +144,13 @@ export function mutationForm(
     } else if (key === "commissions" && kind === "payouts") {
       for (const commission of z.array(z.uuid()).min(1).max(100).parse(v))
         form.append("commission", commission);
-    } else if (allowed.has(key) || (kind === "invoices" && /^bill-[1-9]\d{0,2}$/.test(key))) {
+    } else if (
+      allowed.has(key) ||
+      (kind === "invoices" && /^bill-[1-9]\d{0,2}$/.test(key)) ||
+      (((kind === "quotes" && action === "accept") ||
+        (kind === "orders" && action === "advance_received")) &&
+        /^team-[1-9]\d{0,2}$/.test(key))
+    ) {
       form.set(key, z.string().max(3000).parse(v));
     } else return null;
   }

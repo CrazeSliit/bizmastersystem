@@ -99,7 +99,8 @@ export async function lifecycle(db) {
   const fetchRow = (id) => db.workRecord.findUniqueOrThrow({ where: { id } });
   async function write(values, member = actor) {
     const form = new FormData();
-    for (const [key, value] of Object.entries(values)) form.append(key, value);
+    for (const [key, value] of Object.entries(values))
+      for (const item of [value].flat()) form.append(key, item);
     const method =
       values.action === "assign"
         ? assign
@@ -329,10 +330,19 @@ export async function lifecycle(db) {
     priority: "normal",
     probability: "80",
   });
+  const design = await move(
+    await save("products", {
+      ...fields,
+      category: "BIZ Creative Forge",
+      title: "Brand design",
+      amount: "600",
+    }),
+    "published",
+  );
   const direct = await save("quotes", {
     sourceId: opportunity.id,
-    product: monthly.id,
-    quantity: "1",
+    product: [monthly.id, design.id],
+    quantity: ["0.5", "1"],
     terms: "Delivery",
     due,
   });
@@ -342,6 +352,8 @@ export async function lifecycle(db) {
     data: { status: "pending_approval", fields: { ...direct.fields, requester: salesperson.id } },
   });
   const delivery = await move(legacy, "accepted", { evidence: "Customer confirmed" });
+  assert.equal(delivery.fields.operationsTeams, "Tech Hub, Creative Forge");
+  assert.equal(await db.workRecord.count({ where: { sourceId: delivery.id, kind: "projects" } }), 0);
   const receipt = { method: "cash", amount: "400", code: randomUUID() };
   await assert.rejects(move(delivery, "handed_over", { evidence: "Unpaid" }), /advance/);
   await assert.rejects(move(delivery, "advance_received", receipt, operations), /assigned salesperson/);
@@ -355,15 +367,33 @@ export async function lifecycle(db) {
   const linked = (kind) => db.workRecord.findFirstOrThrow({ where: { kind, sourceId: delivery.id } });
   const bill = await linked("invoices");
   assert.equal((await balance(db, bill)).due.toString(), "800");
-  const shared = await linked("projects");
+  const assignedProjects = await db.workRecord.findMany({
+    where: { sourceId: delivery.id, kind: "projects" },
+    include: { team: true },
+  });
+  assert.equal(assignedProjects.length, 2);
+  const shared = assignedProjects.find((p) => p.team.name === "Tech Hub");
+  const creative = assignedProjects.find((p) => p.team.name === "Creative Forge");
   assert.match(shared.fields.tasks, /Monthly service/);
+  assert.doesNotMatch(shared.fields.tasks, /Brand design/);
+  assert.match(creative.fields.tasks, /Brand design/);
+  assert.doesNotMatch(creative.fields.tasks, /Monthly service/);
+  const techOnly = {
+    ...operations,
+    assignments: operations.assignments.map((a) => ({ ...a, scopeType: "team", teamId: shared.teamId })),
+  };
+  await assert.rejects(move(creative, "active", {}, techOnly));
   assert.equal(
     await db.workRecord.count({ where: { ...scope(operations, "projects"), id: shared.id } }),
     1,
   );
   assert.equal(await db.workRecord.count({ where: { kind: "followups", sourceId: delivery.id } }), 0);
-  const started = await move(shared, "active");
-  await move(started, "closed", { evidence: "Delivered" });
+  const started = await move(shared, "active", {}, techOnly);
+  await move(started, "closed", { evidence: "Delivered" }, techOnly);
+  assert.equal((await fetchRow(delivery.id)).status, "handed_over");
+  assert.equal(await db.workRecord.count({ where: { kind: "followups", sourceId: delivery.id } }), 0);
+  await move(await move(creative, "active"), "closed", { evidence: "Design delivered" });
+  assert.equal(await db.workRecord.count({ where: { kind: "followups", sourceId: delivery.id } }), 1);
   const collection = await linked("followups");
   await assert.rejects(move(collection, "completed", { outcome: "Paid" }), /Record the payment/);
   assert.equal(collection.ownerId, salesperson.id);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { divisionFor, divisions } from "@/lib/operations";
 
 // Service groups from https://bizmastersolutions.lk/ and https://agentbizny.com/
 const offerings = {
@@ -83,8 +84,17 @@ const offerings = {
   "BIZny Enterprise": ["BIZny Enterprise Deployment", "BIZny White-Label Solution"],
 };
 
-export function ProductName({ title, category = "" }: { title?: string; category?: string }) {
+export function ProductName({
+  title,
+  category = "",
+  team,
+}: {
+  title?: string;
+  category?: string;
+  team?: string;
+}) {
   const [group, setGroup] = useState(category);
+  const division = divisionFor(group);
   return (
     <>
       <label>
@@ -125,6 +135,19 @@ export function ProductName({ title, category = "" }: { title?: string; category
           <option key={name} value={name} />
         ))}
       </datalist>
+      <label>
+        Operations team
+        {division ? (
+          <input name="operationsTeam" readOnly value={division} />
+        ) : (
+          <select name="operationsTeam" required defaultValue={team ?? ""}>
+            <option value="">Choose a team</option>
+            {divisions.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        )}
+      </label>
     </>
   );
 }

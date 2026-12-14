@@ -193,6 +193,7 @@ export const modules: Record<string, Module> = {
     fields: [
       field("type", "Type", ["product", "service", "recurring"], true),
       field("category", "Category", "text", true),
+      field("operationsTeam", "Operations team", ["Tech Hub", "Creative Forge"]),
       field("amount", "Price (LKR)", "number", true),
       field("taxRate", "Approved tax rate (%)", "number"),
       field("project", "Project required", ["no", "yes"]),

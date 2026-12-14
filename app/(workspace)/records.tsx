@@ -23,7 +23,8 @@ import {
   type Params,
 } from "./shared";
 import { Form } from "./controls";
-import { Document, ExtraFields, ProjectTasks, OrderPayment } from "./commercial";
+import { Document, ExtraFields, ProjectTasks, OrderPayment, DeliveryPlan } from "./commercial";
+import { divisions } from "@/lib/operations";
 import { Conversation } from "./conversation";
 import { money } from "@/lib/pricing";
 
@@ -41,7 +42,8 @@ const derivedLabels: Values = {
   advanceReceived: "Advance received (LKR)",
   advanceReceipt: "Advance receipt",
   lastReceipt: "Latest receipt",
-  operationsProject: "Operations project",
+  operationsProject: "Operations projects",
+  operationsTeams: "Operations teams",
   handover: "Sales order",
   customer: "Customer",
   acceptedEvidence: "Acceptance evidence",
@@ -184,7 +186,7 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
           )}
           <div className="grid2">
             {kind === "products" ? (
-              <ProductName title={row?.title} category={values.category} />
+              <ProductName title={row?.title} category={values.category} team={values.operationsTeam} />
             ) : (
               <Field
                 name="title"
@@ -227,7 +229,11 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
                 />
               ))}
             {mod.fields
-              .filter((f) => kind !== "products" || !["category", "project", "months"].includes(f.name))
+              .filter(
+                (f) =>
+                  kind !== "products" ||
+                  !["category", "project", "months", "operationsTeam"].includes(f.name),
+              )
               .map((f) => (
                 <Field
                   key={f.name}
@@ -291,6 +297,9 @@ function Transition({ member, row, next }: { member: Member; row: WorkRecord; ne
       >
         <input type="hidden" name="kind" value={row.kind} />
         <input type="hidden" name="next" value={next} />
+        {row.kind === "quotes" && next === "accepted" && !(row.fields as Values).cycle && (
+          <DeliveryPlan row={row} />
+        )}
         {requiredReason.includes(next) && <Field name="reason" label="Reason" required />}
         {["sent", "accepted", "closed", "paid", "handed_over", "reconciled"].includes(next) && (
           <Field
@@ -602,6 +611,8 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
   const mod = modules[kind];
   const db = getDb();
   const where = filters({ member, kind, params });
+  const division = kind === "projects" && divisions.find((name) => name === params.division);
+  if (division) where.team = { is: { name: division } };
   const zone = member.organization.timezone;
   const calendar = mode === "calendar";
   if (calendar) {
@@ -692,6 +703,14 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
       {kind === "followups" && !calendar && <StageFollowups member={member} params={params} />}
       <Card title={kind === "followups" && !calendar ? "Scheduled follow-ups" : undefined}>
         <Filter params={params}>
+          {kind === "projects" && (
+            <select name="division" aria-label="Operations team" defaultValue={params.division}>
+              <option value="">All Operations teams</option>
+              {divisions.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          )}
           <select name="status" aria-label="Status" defaultValue={params.status}>
             <option value="">All statuses</option>
             {statuses.map((s) => (

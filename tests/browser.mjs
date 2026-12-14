@@ -132,6 +132,9 @@ try {
   }
   browser = await chromium.launch({ channel: process.platform === "win32" ? "chrome" : undefined });
   const page = await browser.newPage();
+  const home = await page.request.get(origin + "/", { maxRedirects: 0 });
+  assert.equal(home.status(), 307);
+  assert.equal(new URL(home.headers().location, origin).pathname, "/dashboard");
   page.setDefaultTimeout(8000);
   async function checkBrand(selector, file) {
     const image = page.locator(selector + ":visible").first();
@@ -347,6 +350,8 @@ try {
     assert.equal(await page.getByText("Page unavailable").count(), 0, route);
   }
   await page.goto(origin + "/catalog/products/new");
+  await page.getByLabel("Product or service name").fill("Brand Strategy");
+  assert.equal(await page.getByLabel("Operations team").inputValue(), "Creative Forge");
   assert.equal(await page.locator('[name="unit"]').count(), 0);
   assert.equal(await page.locator('[name="months"], [name="project"]').count(), 0);
   await page.getByLabel("Price (LKR)", { exact: true }).waitFor();
@@ -354,6 +359,7 @@ try {
   assert.equal(await page.locator('input[name="code"]').count(), 0);
   await page.getByLabel("Product or service name").fill("AI WhatsApp Chatbot");
   assert.equal(await page.locator('input[name="category"]').inputValue(), "BIZ Tech Hub");
+  assert.equal(await page.getByLabel("Operations team").inputValue(), "Tech Hub");
   for (const [name, category] of [
     ["BIZny Sales Agent (Voice)", "BIZny Call Agents"],
     ["BIZny AI HR Agent", "BIZny Agentic Solutions"],
