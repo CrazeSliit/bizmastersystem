@@ -6,6 +6,7 @@
   "scripts": {
     "setup": "node --conditions=react-server scripts/setup.mjs",
     "seed:temp-admin": "node --conditions=react-server scripts/seed-temp-admin.mjs",
+    "seed:salesperson": "node --conditions=react-server scripts/seed-salesperson.mjs",
     "test": "node --test tests/pricing.test.mjs",
     "test:browser": "node --conditions=react-server tests/browser.mjs",
     "mail:local": "node --conditions=react-server scripts/mail.mjs",

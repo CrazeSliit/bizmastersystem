@@ -201,10 +201,33 @@ try {
   await checkBrand("aside .brand img", "logo-white.png");
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto(origin + "/sales/prospects/new");
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.getByLabel("Person or company").waitFor();
+  assert.deepEqual(
+    await page
+      .locator("main form :is(input, select, textarea):visible")
+      .evaluateAll((fields) => fields.map((field) => field.name)),
+    ["title", "phone", "source"],
+  );
+  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/prospect-mobile.png" });
   await page.locator("[name=title]").fill("Test customer");
-  await page.locator("[name=sourceDetails]").fill("Test event");
+  await page.getByRole("combobox", { name: "Source" }).selectOption("observation");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByText("Changes saved.").waitFor();
+  const prospect = await db.workRecord.findFirstOrThrow({
+    where: { kind: "prospects", title: "Test customer" },
+  });
+  assert.deepEqual(prospect.fields, { source: "observation", priority: "normal" });
+  await page.setViewportSize({ width: 1400, height: 920 });
+  await page.goto(origin + "/sales/prospects/new");
+  await page.locator("[name=title]").fill("Test customer");
+  await page.getByRole("combobox", { name: "Source" }).selectOption("contact");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByLabel("Reason to keep both prospects").waitFor();
+  assert.equal(await db.workRecord.count({ where: { kind: "prospects" } }), 1);
+  await page.getByRole("link", { name: "Open existing prospect" }).click();
+  await page.waitForURL(origin + "/sales/prospects/" + prospect.id);
   const clickTransition = async (label) => {
     await page
       .locator("summary")

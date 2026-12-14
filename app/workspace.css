@@ -642,6 +642,13 @@ tbody tr:hover {
   }
 }
 
+.new-prospect {
+  width: min(100%, 540px);
+  justify-self: center;
+}
+.new-prospect form > .row {
+  margin-top: 4px;
+}
 .detail {
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(270px, 1fr);

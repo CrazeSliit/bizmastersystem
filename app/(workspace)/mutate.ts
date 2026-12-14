@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireMember } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { InputError } from "@/lib/admin";
+import { DuplicateRecord } from "@/lib/records";
 import { writeRequest } from "@/lib/write";
 export async function mutate(_previous: { error: string }, form: FormData) {
   const signedIn = await requireMember();
@@ -27,6 +28,9 @@ export async function mutate(_previous: { error: string }, form: FormData) {
           reason: error.message,
         },
       });
+      if (error instanceof DuplicateRecord && form.get("kind") === "prospects" && !form.has("id")) {
+        return { error: error.message, duplicatePath: error.path };
+      }
       return { error: error.message };
     }
     const code = error instanceof Error && "code" in error ? error.code : "";

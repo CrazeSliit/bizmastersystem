@@ -99,6 +99,23 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
   if (!can(member, kind + (row ? ".update" : ".create"))) redirect("/403");
   const mod = modules[kind];
   if (mod.manual === false || (row && !editable(kind, row.status))) notFound();
+  if (kind === "prospects" && !row) {
+    const source = mod.fields.find((field) => field.name === "source")!;
+    return (
+      <div className="new-prospect stack">
+        <Heading title="New prospect" />
+        <Card>
+          <Form action="save" back={recordPath(kind)}>
+            <input type="hidden" name="kind" value={kind} />
+            <input type="hidden" name="priority" value="normal" />
+            <Field name="title" label="Person or company" required />
+            <Field name="phone" label="Phone (optional)" type="tel" />
+            <Field {...source} options={source.options?.map((value) => [value, label(value)])} />
+          </Form>
+        </Card>
+      </div>
+    );
+  }
   const values = { ...((row?.fields ?? {}) as Values) };
   const templateType = (
     { projects: "project checklist", quotes: "quote terms", invoices: "invoice terms" } as Values

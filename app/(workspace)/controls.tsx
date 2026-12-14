@@ -132,6 +132,15 @@ export function Form({
           {state.error}
         </p>
       )}
+      {"duplicatePath" in state && typeof state.duplicatePath === "string" && (
+        <>
+          <Link href={state.duplicatePath}>Open existing prospect</Link>
+          <label>
+            Reason to keep both prospects
+            <input name="reason" maxLength={255} />
+          </label>
+        </>
+      )}
       <div className="row">
         <button disabled={busy} className={confirm ? "danger" : "primary"}>
           {busy ? <LoaderCircle className="spin" /> : <Check />}

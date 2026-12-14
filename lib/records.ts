@@ -5,12 +5,19 @@ import { z } from "zod";
 
 import { can, grants, orgAccess, type Member } from "./permissions.ts";
 import { activeMember } from "./member.ts";
-import { check, text, uuid, version } from "./admin.ts";
+import { check, InputError, text, uuid, version } from "./admin.ts";
 import { modules, recordPath, editable, requiredReason } from "./modules.ts";
 import type { Tx } from "./identity.ts";
 import type { WorkRecord, Prisma } from "./generated/prisma/client.ts";
 
 export type Values = Record<string, string>;
+export class DuplicateRecord extends InputError {
+  readonly path: string;
+  constructor(path: string, number: string) {
+    super("Possible duplicate " + number + ". Open the existing record or enter a reason to continue.");
+    this.path = path;
+  }
+}
 export type Context = { tx: Tx; member: Member; request: string };
 export function scope(m: Member, kind: string, action = "view"): Prisma.WorkRecordWhereInput {
   const conditions: Prisma.WorkRecordWhereInput[] = [];
@@ -359,12 +366,9 @@ export async function crmWrite(ctx: Context, form: FormData) {
       const duplicate = await tx.workRecord.findFirst({
         where: { AND: [scope(m, kind), { OR: matches }], id: row ? { not: row.id } : undefined },
       });
-      check(
-        !duplicate || input.reason?.trim(),
-        "Possible duplicate " +
-          (duplicate?.number || "") +
-          ". Open the existing record or enter a reason to continue.",
-      );
+      if (duplicate && !input.reason?.trim()) {
+        throw new DuplicateRecord(recordPath(kind, duplicate.id), duplicate.number);
+      }
       if (input.reason) fields.duplicateReason = text.parse(input.reason);
     }
     const source = !row && mod.sources ? await sourceFor(ctx, input, mod.sources) : null;

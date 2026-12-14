@@ -83,7 +83,7 @@ export const modules: Record<string, Module> = {
     money: true,
     fields: [
       source,
-      field("sourceDetails", "Source details", "textarea", true),
+      field("sourceDetails", "Source details", "textarea"),
       ...contactFields,
       priority,
       field("interest", "Interested in"),
