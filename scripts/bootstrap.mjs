@@ -1,18 +1,66 @@
 import { actions, administration, operations, roleDomains, initialActions } from "../lib/roles.ts";
 import { appName, invite } from "../lib/identity.ts";
-export async function bootstrap(db, details, executive, businessAdmin) {
+import { temporaryAdminEmail } from "../lib/member.ts";
+
+export function seedTempAdmin(db) {
+  return initialize(
+    db,
+    { name: "Temporary Administrator", email: temporaryAdminEmail },
+    false,
+    undefined,
+    true,
+  );
+}
+
+export function bootstrap(db, details, executive, businessAdmin) {
+  if ([details.email, businessAdmin?.email].includes(temporaryAdminEmail))
+    throw new Error("Reserved address");
+  return initialize(db, details, executive, businessAdmin, false);
+}
+
+async function initialize(db, details, executive, businessAdmin, temporary) {
   return db.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(672017)`;
       const slug = "bizmaster-solutions";
       const existing = await tx.organization.findUnique({ where: { slug } });
       if (existing) {
+        if (temporary || existing.status !== "active" || existing.archivedAt) return null;
+        const permanentUsers = await tx.user.count({
+          where: { organizationId: existing.id, normalizedEmail: { not: temporaryAdminEmail } },
+        });
+        // A temporary seed must not prevent the first private setup.
+        if (
+          !permanentUsers &&
+          (await tx.auditEvent.count({
+            where: { organizationId: existing.id, action: "setup.temporary" },
+          }))
+        ) {
+          const branch = await tx.branch.findFirstOrThrow({
+            where: { organizationId: existing.id, code: "MAIN", status: "active" },
+          });
+          return createAdministrators(
+            tx,
+            existing.id,
+            branch.id,
+            details,
+            executive,
+            businessAdmin,
+            false,
+          );
+        }
         const pending = await tx.user.findFirst({
           where: { organizationId: existing.id, status: "invited", normalizedEmail: details.email },
         });
         if (
           !pending ||
-          (await tx.user.count({ where: { organizationId: existing.id, status: "active" } }))
+          (await tx.user.count({
+            where: {
+              organizationId: existing.id,
+              status: "active",
+              normalizedEmail: { not: temporaryAdminEmail },
+            },
+          }))
         )
           return null;
         return invite(tx, pending);
@@ -22,15 +70,6 @@ export async function bootstrap(db, details, executive, businessAdmin) {
       });
       const branch = await tx.branch.create({
         data: { organizationId, name: "Main office", code: "MAIN" },
-      });
-      const user = await tx.user.create({
-        data: {
-          organizationId,
-          primaryBranchId: branch.id,
-          displayName: details.name,
-          normalizedEmail: details.email,
-          mfaRequired: true,
-        },
       });
       await tx.permission.createMany({
         data: [...administration, ...operations].flatMap((domain) =>
@@ -66,32 +105,69 @@ export async function bootstrap(db, details, executive, businessAdmin) {
           ),
         ),
       });
-      for (const role of roles.filter(
-        (r) => r.name === "System administrator" || (executive && r.name === "Executive"),
-      )) {
-        await tx.userRoleAssignment.create({
-          data: { organizationId, userId: user.id, roleId: role.id, scopeType: "org" },
-        });
-      }
-      if (!executive && businessAdmin) {
-        const operator = await tx.user.create({
-          data: {
-            organizationId,
-            primaryBranchId: branch.id,
-            displayName: businessAdmin.name,
-            normalizedEmail: businessAdmin.email,
-            mfaRequired: true,
-          },
-        });
-        for (const role of roles.filter((r) => ["System administrator", "Executive"].includes(r.name))) {
-          await tx.userRoleAssignment.create({
-            data: { organizationId, userId: operator.id, roleId: role.id, scopeType: "org" },
-          });
-        }
-        await invite(tx, operator);
-      }
-      return invite(tx, user);
+      return createAdministrators(
+        tx,
+        organizationId,
+        branch.id,
+        details,
+        executive,
+        businessAdmin,
+        temporary,
+      );
     },
     { timeout: 30000 },
   );
+}
+
+async function createAdministrators(
+  tx,
+  organizationId,
+  primaryBranchId,
+  details,
+  executive,
+  businessAdmin,
+  temporary,
+) {
+  async function create(person, withExecutive) {
+    const user = await tx.user.create({
+      data: {
+        organizationId,
+        primaryBranchId,
+        displayName: person.name,
+        normalizedEmail: person.email,
+        mfaRequired: true,
+      },
+    });
+    const token = await invite(tx, user);
+    const effectiveTo = temporary
+      ? (await tx.invitation.findFirstOrThrow({ where: { organizationId, userId: user.id } })).expiresAt
+      : null;
+    for (const name of withExecutive
+      ? ["System administrator", "Executive"]
+      : ["System administrator"]) {
+      const role = await tx.role.findFirstOrThrow({
+        where: { organizationId, name, isSystem: true, status: "active", archivedAt: null },
+      });
+      await tx.userRoleAssignment.create({
+        data: { organizationId, userId: user.id, roleId: role.id, scopeType: "org", effectiveTo },
+      });
+    }
+    if (temporary) {
+      await tx.auditEvent.create({
+        data: {
+          organizationId,
+          targetUserId: user.id,
+          action: "setup.temporary",
+          requestId: crypto.randomUUID(),
+          outcome: "success",
+          safeDiff: { expiresAt: effectiveTo.toISOString() },
+        },
+      });
+      return effectiveTo;
+    }
+    return token;
+  }
+  const result = await create(details, executive);
+  if (!executive && businessAdmin) await create(businessAdmin, true);
+  return result;
 }

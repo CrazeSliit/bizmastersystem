@@ -43,6 +43,8 @@ export async function verifyPages(request, origin, db) {
     const row = records.find((r) => r.kind === kind && ["issued", "accepted"].includes(r.status));
     paths.add(kind + "/" + row.id + "/preview");
   }
+  const posted = records.find((r) => r.kind === "payments" && r.status === "posted");
+  paths.add("payments/" + posted.id + "/preview");
   const registry = await (await request.get(origin + "/api/v1/reports")).json();
   assert.equal(registry.data.length, 16);
   for (const report of registry.data) paths.add("reports/" + report.type);

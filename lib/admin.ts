@@ -1,4 +1,5 @@
 import "server-only";
+import { currentGrant } from "./member.ts";
 import { z } from "zod";
 import { invite, staff, type Tx } from "./identity.ts";
 import { orgAccess, type Member } from "./permissions.ts";
@@ -123,7 +124,7 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
     else if (action === "users.revokeRole") {
       check(orgAccess(member, "roles.update"), "Access denied.");
       const grant = await tx.userRoleAssignment.findFirstOrThrow({
-        where: { id: uuid.parse(input.assignmentId), organizationId, userId: id, effectiveTo: null },
+        where: { id: uuid.parse(input.assignmentId), organizationId, userId: id, ...currentGrant() },
         include: { role: true },
       });
       check(
@@ -195,7 +196,7 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
         "Account state changed.",
       );
       const admin = await tx.userRoleAssignment.findFirst({
-        where: { userId: id, organizationId, role: { name: "System administrator" }, effectiveTo: null },
+        where: { userId: id, organizationId, role: { name: "System administrator" }, ...currentGrant() },
       });
       check(
         !admin ||

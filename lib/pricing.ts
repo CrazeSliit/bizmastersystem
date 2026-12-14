@@ -2,9 +2,9 @@ import { Decimal } from "decimal.js";
 import { Temporal } from "@js-temporal/polyfill";
 
 export const Amount = Decimal.clone({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
-export function money(value:unknown) {
-  if(value==null)return "—";
-  return "LKR "+new Amount(String(value)).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,",");
+export function money(value: unknown) {
+  if (value == null) return "—";
+  return "LKR " + new Amount(String(value)).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 export function decimal(value: string) {
   if (!/^\d{1,13}(\.\d{1,4})?$/.test(value))

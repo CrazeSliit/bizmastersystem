@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { calculate, anniversary } from "../lib/pricing.ts";
+import { calculate, anniversary, money } from "../lib/pricing.ts";
+test("Large exact monetary amounts preserve their last cent", () => {
+  assert.equal(money("987654321012345.67"), "LKR 987,654,321,012,345.67");
+});
 const item = { quantity: "1", price: "1", taxRate: "10", discount: "0", percentage: false };
 test("T09 Exact document discount distribution and tax", () => {
   const result = calculate([item, item, item], "1", "50");

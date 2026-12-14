@@ -2,6 +2,12 @@
 
 A private sales workspace built with Next.js, Prisma, PostgreSQL and Better Auth. See [implementation and test coverage](IMPLEMENTATION.md) for the current limits of the workflows in [the architecture document](sales-system-architecture.md). The [API guide](API.md) covers authenticated requests.
 
+## Temporary administrator for local development
+
+On an empty workspace, `npm.cmd run seed:temp-admin` seeds Bizmaster Solutions and invites `temp-admin@example.invalid` with the System administrator role only. Run `npm.cmd run mail:local` in a private terminal, open that account’s activation link, set a password and enroll MFA. The invitation and access expire together 24 hours after seeding. Rerunning the seed leaves existing users and deadlines unchanged.
+
+Run `npm.cmd run setup` for your permanent administrator before inviting other staff. This works while the temporary user is the only staff member, even after its grant expires.
+
 ## First sign-in on this Windows machine
 
 1. Use a private PowerShell window in the project folder. If the dev server is already running, use that instance. Otherwise run `npm.cmd run dev`. The default address is [localhost:3000](http://localhost:3000). Use the exact origin configured in `APP_BASE_URL`.

@@ -144,7 +144,7 @@ export function Navigation({ member, path }: { member: Member; path: string }) {
   }
   return (
     <Sidebar>
-      <Brand />
+      <Brand compact />
       <nav aria-label="Workspace">
         {link(["dashboard", House, "Dashboard", "/dashboard"])}
         {Object.keys(modules).some((k) => can(member, k + ".approve")) &&

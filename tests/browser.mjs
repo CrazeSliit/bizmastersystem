@@ -14,7 +14,8 @@ import { base32 } from "@better-auth/utils/base32";
 import sharp from "sharp";
 import { symmetricDecrypt } from "better-auth/crypto";
 import { getDb } from "../lib/db.ts";
-import { bootstrap } from "../scripts/bootstrap.mjs";
+import { bootstrap, seedTempAdmin } from "../scripts/bootstrap.mjs";
+import { activeMember, temporaryAdminEmail } from "../lib/member.ts";
 import { lifecycle } from "./lifecycle.mjs";
 const password = randomBytes(22).toString("hex");
 const port = 55869;
@@ -58,6 +59,40 @@ try {
   const rollback = new Error("Rollback setup variation");
   await assert.rejects(
     db.$transaction(async (tx) => {
+      const testDb = { $transaction: (work) => work(tx) };
+      const expiry = await seedTempAdmin(testDb);
+      assert(expiry > new Date() && expiry.getTime() <= Date.now() + 86400000);
+      assert.equal(await seedTempAdmin(testDb), null);
+      const user = await tx.user.findFirstOrThrow({
+        where: { normalizedEmail: temporaryAdminEmail },
+        include: { invitations: true },
+      });
+      assert.equal(user.status, "invited");
+      assert(user.mfaRequired);
+      assert.equal(user.invitations.length, 1);
+      assert.deepEqual(user.invitations[0].expiresAt, expiry);
+      const authSubject = crypto.randomUUID();
+      await tx.user.update({ where: { id: user.id }, data: { status: "active", authSubject } });
+      const member = await activeMember(tx, authSubject);
+      assert.deepEqual(
+        member.assignments.map((a) => a.role.name),
+        ["System administrator"],
+      );
+      assert.deepEqual(member.assignments[0].effectiveTo, expiry);
+      assert(await bootstrap(testDb, { name: "Permanent owner", email }, true));
+      assert.equal(await tx.user.count(), 2);
+      await tx.userRoleAssignment.update({
+        where: { id: member.assignments[0].id },
+        data: { effectiveFrom: new Date(Date.now() - 60000), effectiveTo: new Date(Date.now() - 1000) },
+      });
+      assert.equal(await activeMember(tx, authSubject), null);
+      throw rollback;
+    }),
+    rollback,
+  );
+  console.log("Temporary admin seed, expiry and permanent setup passed");
+  await assert.rejects(
+    db.$transaction(async (tx) => {
       await bootstrap(
         { $transaction: (work) => work(tx) },
         { name: "Test administrator", email },
@@ -98,12 +133,25 @@ try {
   browser = await chromium.launch({ channel: process.platform === "win32" ? "chrome" : undefined });
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
+  async function checkBrand(selector, file) {
+    const image = page.locator(selector + ":visible").first();
+    await image.waitFor();
+    await image.evaluate((img) => img.decode());
+    assert.equal(await image.getAttribute("src"), "/" + file);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
   page.on("pageerror", (e) => console.error(e.message.slice(0, 160)));
   page.on("response", (r) => {
     if (r.status() >= 400) console.log(r.status(), new URL(r.url()).pathname);
   });
   await page.goto(origin + "/dashboard");
   await page.waitForURL("**/login");
+  await checkBrand(".brand img", "logo-purple.png");
+  if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/sign-in.png" });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkBrand(".brand img", "logo-white.png");
+  if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/sign-in-dark.png" });
+  await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 360, height: 780 });
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   await page.goto(origin + "/activate-account#" + token);
@@ -137,10 +185,20 @@ try {
   await page.getByText("Verify code").click();
   await page.waitForURL("**/dashboard");
   await page.getByText("Welcome, Test").waitFor();
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  await checkBrand("aside .brand img", "logo-purple.png");
+  await page.getByRole("button", { name: "Close navigation" }).click();
   if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/mobile.png" });
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   console.log("Invitation, sign-in, MFA enrollment and mobile dashboard passed");
   await page.setViewportSize({ width: 1400, height: 920 });
+  const toggle = page.getByRole("button", { name: "Toggle navigation" });
+  await toggle.click();
+  await checkBrand("aside .brand img", "logo-mark-white.png");
+  await toggle.click();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await checkBrand("aside .brand img", "logo-white.png");
+  await page.emulateMedia({ colorScheme: "light" });
   await page.goto(origin + "/sales/prospects/new");
   await page.locator("[name=title]").fill("Test customer");
   await page.locator("[name=sourceDetails]").fill("Test event");
@@ -176,6 +234,13 @@ try {
   await lifecycle(db);
   await verifyApi(page.request, origin, db);
   await verifyPages(page.request, origin, db);
+  const issued = await db.workRecord.findFirstOrThrow({ where: { kind: "invoices", status: "issued" } });
+  await page.goto(origin + "/invoices/" + issued.id + "/preview");
+  await page.emulateMedia({ media: "print", colorScheme: "dark" });
+  await checkBrand(".letterhead", "Picture2.png");
+  if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/letterhead.png" });
+  await page.emulateMedia({ media: "screen", colorScheme: "light" });
+  console.log("Light, dark, mobile, collapsed and print branding passed");
   if (process.env.VISUAL_CHECK) {
     await page.goto(origin + "/dashboard");
     await page.getByText("Welcome, Test").waitFor();
@@ -206,15 +271,13 @@ try {
     assert((await download.body()).length > 50);
   }
   await page.goto(origin + "/customers/import");
-  await page
-    .locator("input[type=file]:enabled")
-    .setInputFiles({
-      name: "test.csv",
-      mimeType: "text/csv",
-      buffer: Buffer.from(
-        "name,email\nTest customer,test@example.invalid\nNew customer,new@example.invalid",
-      ),
-    });
+  await page.locator("input[type=file]:enabled").setInputFiles({
+    name: "test.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "name,email\nTest customer,test@example.invalid\nNew customer,new@example.invalid",
+    ),
+  });
   await page.getByText("Review import").or(page.locator("main .error")).first().waitFor();
   assert.deepEqual(await page.locator("main .error").allTextContents(), []);
   await page.getByText("Review import").click();

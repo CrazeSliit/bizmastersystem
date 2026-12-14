@@ -23,10 +23,26 @@ import {
 import { Form } from "./controls";
 import { Document, ExtraFields, ProjectTasks } from "./commercial";
 import { Conversation } from "./conversation";
+import { money } from "@/lib/pricing";
 
 const label = (s: string) => s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
-import {money} from "@/lib/pricing";
-const derivedLabels:Values={actual:"Actual",attainment:"Attainment",basis:"Eligible amount",policy:"Policy",decidedBy:"Reviewed by",decidedAt:"Review date",priceLists:"Price lists",packageNumber:"Package",invoiceNumber:"Invoice",acceptedEvidence:"Acceptance evidence",sentEvidence:"Delivery evidence",closedEvidence:"Sign-off",paidEvidence:"Payout evidence",reconciledEvidence:"Reconciliation",handed_overEvidence:"Handover"};
+const derivedLabels: Values = {
+  actual: "Actual",
+  attainment: "Attainment",
+  basis: "Eligible amount",
+  policy: "Policy",
+  decidedBy: "Reviewed by",
+  decidedAt: "Review date",
+  priceLists: "Price lists",
+  packageNumber: "Package",
+  invoiceNumber: "Invoice",
+  acceptedEvidence: "Acceptance evidence",
+  sentEvidence: "Delivery evidence",
+  closedEvidence: "Sign-off",
+  paidEvidence: "Payout evidence",
+  reconciledEvidence: "Reconciliation",
+  handed_overEvidence: "Handover",
+};
 export function RecordLink({ row }: { row: WorkRecord }) {
   return (
     <Link href={recordPath(row.kind, row.id)}>
@@ -354,7 +370,14 @@ async function Detail({ member, kind, row }: { member: Member; kind: string; row
                 <dd>{money(row.amount)}</dd>
               </div>
             )}
-            {Object.entries(derivedLabels).filter(([key])=>values[key]).map(([key,title])=><div key={key}><dt>{title}</dt><dd>{values[key]}</dd></div>)}
+            {Object.entries(derivedLabels)
+              .filter(([key]) => values[key])
+              .map(([key, title]) => (
+                <div key={key}>
+                  <dt>{title}</dt>
+                  <dd>{values[key]}</dd>
+                </div>
+              ))}
             <div>
               <dt>Created</dt>
               <dd>{date(row.createdAt, member.organization.timezone)}</dd>
@@ -635,9 +658,11 @@ export async function Records({
   if (operation === "edit") return <Editor {...view} row={row} />;
   if (
     operation === "preview" &&
-    (["quotes", "orders", "invoices", "packages", "price-lists", "renewals","contracts"].includes(kind)||
-     (kind==="payments"&&["posted","reconciled","reversed"].includes(row.status))||
-     (kind==="credit-notes"&&row.status==="issued"))
+    (["quotes", "orders", "invoices", "packages", "price-lists", "renewals", "contracts"].includes(
+      kind,
+    ) ||
+      (kind === "payments" && ["posted", "reconciled", "reversed"].includes(row.status)) ||
+      (kind === "credit-notes" && row.status === "issued"))
   )
     return <Document member={member} row={row} preview />;
   if (operation) notFound();

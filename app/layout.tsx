@@ -21,7 +21,7 @@ const sourceSerif = Source_Serif_4({
 export const metadata: Metadata = {
   title: "Bizmaster Solutions",
   description: "Sales and business performance workspace",
-  icons: { icon: "/brand.svg" },
+  icons: { apple: "/apple-touch-icon.png" },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

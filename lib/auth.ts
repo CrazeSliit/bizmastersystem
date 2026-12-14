@@ -4,6 +4,7 @@ import { prismaAdapter } from "@better-auth/prisma-adapter";
 import { twoFactor } from "better-auth/plugins";
 import { getDb } from "./db";
 import { appName, appOrigin, enqueueMail, secret } from "./identity";
+import { memberWhere } from "./member";
 
 function configure() {
   const db = getDb();
@@ -49,11 +50,7 @@ function configure() {
         create: {
           before: async (session) => {
             const member = await db.user.findUnique({
-              where: {
-                authSubject: session.userId,
-                status: "active",
-                organization: { status: "active", archivedAt: null },
-              },
+              where: memberWhere(session.userId),
               select: { id: true },
             });
             if (!member) return false;

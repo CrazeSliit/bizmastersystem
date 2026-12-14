@@ -1,11 +1,13 @@
 :root {
   --ink: #132443;
   --sub: #53657c;
-  --action: #205cd9;
+  --brand-purple: #5d0e8b;
+  --action: var(--brand-purple);
+  --button: var(--brand-purple);
   --edge: #dde5ef;
   --canvas: #f5f8fc;
   --panel: white;
-  --pale: #edf4ff;
+  --pale: #f4edfb;
 }
 body {
   font-size: 14px;
@@ -15,8 +17,7 @@ body {
 h1,
 h2,
 h3,
-strong,
-.brand {
+strong {
   font-weight: 650;
 }
 h1 {
@@ -63,7 +64,7 @@ a svg {
   flex-shrink: 0;
 }
 :focus-visible {
-  outline: 3px solid #77b3ff;
+  outline: 3px solid #af86d6;
   outline-offset: 3px;
 }
 label,
@@ -92,7 +93,7 @@ input:focus,
 select:focus,
 textarea:focus {
   border-color: var(--action);
-  outline: 3px solid #4489ff22;
+  outline: 3px solid #8241b324;
 }
 input::placeholder {
   color: #778799;
@@ -108,9 +109,7 @@ input[type="checkbox"] {
 .icon,
 .row,
 .between,
-.check,
-.brand,
-.mark {
+.check {
   display: inline-flex;
   align-items: center;
   gap: 9px;
@@ -118,8 +117,7 @@ input[type="checkbox"] {
 .primary,
 .secondary,
 .danger,
-.icon,
-.mark {
+.icon {
   justify-content: center;
 }
 .primary,
@@ -132,11 +130,11 @@ input[type="checkbox"] {
   box-shadow: 0 1px 2px #16366412;
 }
 .primary {
-  background: var(--action);
+  background: var(--button);
   color: white;
 }
 .primary:hover {
-  background: #1249b8;
+  background: #48106b;
   text-decoration: none;
 }
 .secondary {
@@ -173,24 +171,28 @@ input[type="checkbox"] {
   flex-wrap: wrap;
 }
 .brand {
-  font-size: 21px;
-  letter-spacing: -0.055em;
-  color: var(--ink);
-  gap: 11px;
+  display: inline-flex;
+  align-items: center;
+  width: min(166px, 100%);
 }
-.brand > span > span {
-  font-weight: 450;
-  color: var(--sub);
+.brand img {
+  width: 100%;
+  height: auto;
 }
-.mark {
-  background: linear-gradient(140deg, #448eff, #1349ce);
-  color: white;
-  border-radius: 11px;
-  width: 40px;
-  height: 40px;
-  box-shadow:
-    0 4px 9px #195cdf20,
-    inset 0 1px 1px #ffffff40;
+.brand-purple {
+  display: var(--wordmark-purple, block);
+}
+.brand-white {
+  display: var(--wordmark-white, none);
+}
+.brand-mark {
+  display: none;
+}
+.letterhead {
+  width: min(100%, 794px);
+  height: auto;
+  justify-self: center;
+  break-after: avoid;
 }
 .access {
   display: grid;
@@ -198,8 +200,8 @@ input[type="checkbox"] {
   flex: 1;
   padding: 42px 18px;
   background:
-    radial-gradient(ellipse at center, #f7faff 15%, transparent 80%),
-    linear-gradient(115deg, #f0f6ff, #f6f8fc 45%, #eaf2ff);
+    radial-gradient(ellipse at center, #fff 10%, transparent 75%),
+    linear-gradient(125deg, #f1e7fc, #f8f7fc 48%, #eae4f8);
   isolation: isolate;
   position: relative;
 }
@@ -208,9 +210,18 @@ input[type="checkbox"] {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background-image: radial-gradient(#abc4ea 1px, transparent 1.2px);
+  background-image: radial-gradient(#bea4d6 1px, transparent 1.2px);
   background-size: 19px 19px;
   mask-image: linear-gradient(125deg, #0009, transparent 36%, transparent 64%, #0007);
+}
+.access::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("/Picture1.png") no-repeat right -5vw bottom -7vw / min(38vw, 560px) auto;
+  opacity: 0.52;
+  z-index: -1;
+  pointer-events: none;
 }
 .auth-wrap {
   width: min(426px, 100%);
@@ -218,8 +229,11 @@ input[type="checkbox"] {
 }
 .auth-wrap > .brand {
   display: flex;
-  justify-content: center;
-  margin-bottom: 28px;
+  width: min(228px, 70%);
+  margin: 0 auto 32px;
+}
+.auth-card > .brand {
+  margin-bottom: 20px;
 }
 .auth-card {
   padding: 36px;
@@ -227,14 +241,14 @@ input[type="checkbox"] {
   border: 1px solid var(--edge);
   border-radius: 18px;
   box-shadow:
-    0 22px 55px -26px #23457838,
+    0 22px 55px -26px #49206738,
     0 3px 9px #14295105;
 }
 .auth-card > p {
   margin: 9px 0 25px;
   line-height: 1.55;
 }
-.auth-card input {
+.auth-card input:not([type="checkbox"]) {
   height: 45px;
 }
 .auth-card .primary {
@@ -307,15 +321,20 @@ code {
   background: var(--canvas);
   color: var(--ink);
 }
-.workspace.dark {
-  color-scheme: dark;
-  --ink: #eef4ff;
-  --sub: #a7b5cf;
-  --panel: #192235;
-  --canvas: #101828;
-  --edge: #303e56;
-  --pale: #233552;
-  --action: #397bf4;
+@media screen {
+  .workspace.dark {
+    color-scheme: dark;
+    --ink: #eef4ff;
+    --sub: #a7b5cf;
+    --panel: #192235;
+    --canvas: #101828;
+    --edge: #303e56;
+    --pale: #36264c;
+    --action: #d2a8ff;
+    --button: #7d32b0;
+    --wordmark-purple: none;
+    --wordmark-white: block;
+  }
 }
 aside {
   display: flex;
@@ -329,14 +348,10 @@ aside {
   flex-shrink: 0;
 }
 aside .brand {
-  height: 64px;
-  padding: 0 20px;
-  font-size: 17px;
+  height: 80px;
+  width: 162px;
+  margin-left: 24px;
   flex-shrink: 0;
-}
-aside .mark {
-  width: 34px;
-  height: 34px;
 }
 aside nav {
   flex: 1;
@@ -374,7 +389,19 @@ nav a.selected,
 aside.collapsed {
   width: 74px;
 }
-aside.collapsed span:not(.mark, .brand),
+aside.collapsed .brand {
+  width: 40px;
+  margin: 0 auto;
+  --wordmark-purple: none;
+  --wordmark-white: none;
+}
+aside.collapsed .brand-mark {
+  display: block;
+  padding: 6px;
+  border-radius: 10px;
+  background-color: var(--brand-purple);
+}
+aside.collapsed span:not(.brand),
 aside.collapsed h3 {
   display: none;
 }
@@ -533,8 +560,9 @@ tbody tr:hover {
     left: auto;
   }
   aside .brand {
-    font-size: 15px;
-    padding-left: 10px;
+    margin-left: 18px;
+    height: 70px;
+    width: 148px;
   }
   .collapse-link {
     display: none;
@@ -769,23 +797,34 @@ meter::-webkit-meter-optimum-value {
   grid-template-rows: auto auto 1fr;
   align-content: start;
 }
-@media (prefers-color-scheme: dark) {
-  .workspace.system {
+@media screen and (prefers-color-scheme: dark) {
+  .workspace.system,
+  .access {
     color-scheme: dark;
     --ink: #eef4ff;
     --sub: #a7b5cf;
     --panel: #192235;
     --canvas: #101828;
     --edge: #303e56;
-    --pale: #233552;
-    --action: #397bf4;
+    --pale: #36264c;
+    --action: #d2a8ff;
+    --button: #7d32b0;
+    --wordmark-purple: none;
+    --wordmark-white: block;
+    color: var(--ink);
   }
-  .workspace.system :is(input, select, textarea) {
+  .access {
+    background: radial-gradient(ellipse at center, #2c2042, #100e1b 80%);
+  }
+  .access::before {
+    opacity: 0.25;
+  }
+  :is(.workspace.system, .access) :is(input, select, textarea) {
     border-color: var(--edge);
   }
 }
 .metric:hover {
-  border-color: #aac7ff;
+  border-color: #caa6e2;
   text-decoration: none;
   box-shadow: 0 4px 16px #1531600a;
 }

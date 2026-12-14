@@ -280,8 +280,8 @@ async function save(ctx: Context, form: FormData, input: Values) {
   }
   if (source && ["payments", "credit-notes"].includes(kind)) {
     check(source.status === "issued", "Choose an issued invoice.");
-    f.invoiceNumber=source.number;
-    f.customer=fieldsOf(source).customer||"";
+    f.invoiceNumber = source.number;
+    f.customer = fieldsOf(source).customer || "";
     check(
       checkedMoney(f.amount).lte((await balance(tx, source)).due),
       "Amount exceeds the outstanding balance.",

@@ -1,7 +1,7 @@
 import "server-only";
 import { Temporal } from "@js-temporal/polyfill";
 import { getDb } from "./db";
-import { Amount,money } from "./pricing";
+import { Amount, money } from "./pricing";
 import { scope, localTime } from "./records";
 import { can, type Member } from "./access";
 import { recordPath } from "./modules";

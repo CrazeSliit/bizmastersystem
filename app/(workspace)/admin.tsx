@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { currentGrant } from "@/lib/member";
 import { notFound, redirect } from "next/navigation";
 import { orgAccess, type Member } from "@/lib/access";
 import { getDb } from "@/lib/db";
@@ -303,7 +304,7 @@ export async function Admin({
         where: { ...where, id: item },
         include: {
           primaryBranch: true,
-          assignments: { where: { effectiveTo: null }, include: { role: true } },
+          assignments: { where: currentGrant(), include: { role: true } },
           memberships: { where: { effectiveTo: null }, include: { team: true } },
         },
       });
@@ -347,6 +348,7 @@ export async function Admin({
                 <div className="between" key={a.id}>
                   <p>
                     {a.role.name} · {a.scopeType}
+                    {a.effectiveTo && " · Expires " + date(a.effectiveTo, member.organization.timezone)}
                   </p>
                   {user.id !== member.id && orgAccess(member, "roles.update") && (
                     <Form
@@ -415,7 +417,7 @@ export async function Admin({
       ...list,
       include: {
         primaryBranch: true,
-        assignments: { where: { effectiveTo: null }, include: { role: true } },
+        assignments: { where: currentGrant(), include: { role: true } },
       },
       orderBy: { displayName: "asc" },
     });

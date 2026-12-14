@@ -10,7 +10,7 @@ import { Form, Print } from "./controls";
 import { ItemGrid } from "./items";
 import { recordPath } from "@/lib/modules";
 import Link from "next/link";
-import { Brand } from "../brand";
+import { Brand, Letterhead } from "../brand";
 
 export async function ExtraFields({
   member,
@@ -160,8 +160,8 @@ export async function Document({
     orderBy: { position: "asc" },
   });
   const values = row.kind === "invoices" && row.status === "issued" ? await balance(db, row) : null;
-  const receipt=row.kind==="payments"&&["posted","reconciled","reversed"].includes(row.status);
-  const credit=row.kind==="credit-notes"&&row.status==="issued";
+  const receipt = row.kind === "payments" && ["posted", "reconciled", "reversed"].includes(row.status);
+  const credit = row.kind === "credit-notes" && row.status === "issued";
   return (
     <>
       {preview && (
@@ -170,18 +170,30 @@ export async function Document({
           <Print />
         </div>
       )}
-      {(receipt||credit)&&<Card title={credit?"Credit note":"Payment receipt"}>
-        <div className="between"><Brand/><strong>{row.number} · {row.status.toUpperCase()}</strong></div>
-        <p>{member.organization.legalName} · {date(row.effectiveAt,member.organization.timezone)}</p>
-        <p>{fields.customer} · {fields.invoiceNumber}</p>
-        <strong>LKR {row.amount?.toFixed(2)}</strong>
-        <p>{credit?fields.justification:fields.method+" · "+fields.code}</p>
-        {!preview&&<Link href={recordPath(row.kind,row.id)+"/preview"}>Print preview</Link>}
-      </Card>}
+      {preview && (receipt || credit || lines.length > 0) && <Letterhead />}
+      {(receipt || credit) && (
+        <Card title={credit ? "Credit note" : "Payment receipt"}>
+          <div className="between">
+            {!preview && <Brand />}
+            <strong>
+              {row.number} · {row.status.toUpperCase()}
+            </strong>
+          </div>
+          <p>
+            {member.organization.legalName} · {date(row.effectiveAt, member.organization.timezone)}
+          </p>
+          <p>
+            {fields.customer} · {fields.invoiceNumber}
+          </p>
+          <strong>LKR {row.amount?.toFixed(2)}</strong>
+          <p>{credit ? fields.justification : fields.method + " · " + fields.code}</p>
+          {!preview && <Link href={recordPath(row.kind, row.id) + "/preview"}>Print preview</Link>}
+        </Card>
+      )}
       {lines.length > 0 && (
         <Card>
           <div className="between">
-            <Brand />
+            {!preview && <Brand />}
             <strong>
               {row.number} · {row.status.toUpperCase()} · v{row.version}
             </strong>
