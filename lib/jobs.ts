@@ -35,6 +35,7 @@ async function processJob(tx: Tx, job: Job) {
     });
   }
   if (type === "approval") {
+    if (record.kind === "quotes") return false;
     const staff = await tx.user.findMany({
       where: {
         organizationId,

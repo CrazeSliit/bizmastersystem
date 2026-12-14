@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { currentGrant } from "@/lib/member";
 import { notFound, redirect } from "next/navigation";
-import { orgAccess, type Member } from "@/lib/access";
+import { canGrantCustomPermission, orgAccess, type Member } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { currentMember } from "@/lib/access";
 import { Form, PasswordChange } from "./controls";
@@ -489,7 +489,7 @@ export async function Admin({
             <Field name="description" label="Description" value={role?.description} required />
             <div className="grid2">
               {keys
-                .filter((k) => orgAccess(member, k.key))
+                .filter((k) => canGrantCustomPermission(member, k.key))
                 .map((k) => (
                   <label className="check" key={k.key}>
                     <input

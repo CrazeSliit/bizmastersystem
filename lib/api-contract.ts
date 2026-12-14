@@ -109,6 +109,7 @@ export function mutationForm(
     if (action === "activate" && kind === "renewals") next = "renewed";
     if (
       !Object.values(modules[kind].states).flat().includes(next) &&
+      !(kind === "orders" && ["advance_received", "balance_received"].includes(next)) &&
       !(kind === "followups" && next === "reschedule")
     )
       return null;
@@ -127,6 +128,10 @@ export function mutationForm(
     "due",
   ]);
   if (!id) allowed.add("sourceId");
+  if (kind === "orders" && ["advance_received", "balance_received"].includes(action ?? "")) {
+    allowed.add("method");
+    allowed.add("code");
+  }
   if (kind === "targets" || action === "assign") allowed.add("ownerId");
   if (kind === "quotes") allowed.add("packageId");
   for (const [key, v] of Object.entries(data)) {

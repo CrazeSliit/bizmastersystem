@@ -348,6 +348,7 @@ export async function crmWrite(ctx: Context, form: FormData) {
   const { tx, member: m } = ctx;
   const zone = m.organization.timezone;
   if (input.action === "save") {
+    check(mod.manual !== false, "Activities are recorded automatically when follow-ups are completed.");
     const row = input.id ? await target(ctx, kind, input) : null;
     check(!row || editable(kind, row.status), "This record is locked.");
     const fields = parseFields(kind, form);

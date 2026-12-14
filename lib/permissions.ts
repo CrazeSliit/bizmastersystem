@@ -3,6 +3,10 @@ export type { Member };
 export function grants(member: Member, key: string) {
   key = key.replace(/^(policies|templates)\./, "settings.");
   return member.assignments
+    .filter(
+      ({ role }) =>
+        key !== "products.create" || (role.isSystem && role.name === "System administrator"),
+    )
     .flatMap((a) =>
       a.role.permissions
         .filter((p) => p.permissionKey === key)
@@ -23,3 +27,5 @@ export function grants(member: Member, key: string) {
 export const can = (member: Member, key: string) => grants(member, key).length > 0;
 export const orgAccess = (member: Member, key: string) =>
   grants(member, key).some((g) => g.scope === "org");
+export const canGrantCustomPermission = (member: Member, key: string) =>
+  key !== "products.create" && orgAccess(member, key);

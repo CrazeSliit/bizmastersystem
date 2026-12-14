@@ -33,7 +33,7 @@ export async function Analytics({
   const db = getDb();
   const [base, sub, id] = slug;
   if (base === "approvals") {
-    const kinds = Object.keys(modules).filter((k) => can(member, k + ".approve"));
+    const kinds = Object.keys(modules).filter((k) => k !== "quotes" && can(member, k + ".approve"));
     const where = {
       AND: [visible(member, kinds), { OR: kinds.map((k) => scope(member, k, "approve")) }],
       status: "pending_approval",
@@ -326,7 +326,7 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
       </div>
       <div className="grid2">
         {pipeline.length > 0 && (
-          <Card title="Pipeline by stage">
+          <Card title="Sales Stages">
             <div className="bars">
               {pipeline.map((g) => (
                 <div key={g.status}>
@@ -340,7 +340,7 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
                 </div>
               ))}
             </div>
-            <Link href="/sales/pipeline">View pipeline</Link>
+            <Link href="/sales/pipeline">View Sales Stages</Link>
           </Card>
         )}
         {can(member, "followups.view") && (

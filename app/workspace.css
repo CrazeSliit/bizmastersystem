@@ -642,6 +642,30 @@ tbody tr:hover {
   }
 }
 
+.stage-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  align-items: center;
+  gap: 18px;
+  padding-block: 14px;
+  border-top: 1px solid var(--edge);
+  overflow-wrap: anywhere;
+}
+.stage-item > div {
+  display: grid;
+  gap: 6px;
+}
+.stage-item .badge {
+  text-transform: capitalize;
+  background: var(--pale);
+  color: var(--action);
+}
+@media (max-width: 800px) {
+  .stage-item {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}
 .new-prospect {
   width: min(100%, 540px);
   justify-self: center;

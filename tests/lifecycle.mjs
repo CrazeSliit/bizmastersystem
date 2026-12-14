@@ -9,6 +9,7 @@ import { adminWrite } from "../lib/admin.ts";
 import { scope } from "../lib/records.ts";
 import { Temporal } from "@js-temporal/polyfill";
 import { activeMember } from "../lib/member.ts";
+import { stageSuggestions } from "../lib/followups.ts";
 
 export async function lifecycle(db) {
   const getMember = (id) =>
@@ -58,11 +59,13 @@ export async function lifecycle(db) {
     return activeMember(db, user.authSubject);
   }
   const salesperson = await employee("sales-one", "Salesperson");
+  const administrator = await employee("catalog-admin", "System administrator");
   const manager = await employee("manager", "Sales manager");
   const finance = await employee("finance", "Finance");
   const checker = await employee("checker", "Finance");
   const operations = await employee("operations", "Back office");
   function responsible(kind) {
+    if (kind === "products") return administrator;
     if (["quotes", "followups", "leads"].includes(kind)) return salesperson;
     if (["invoices", "payments", "credit-notes", "payouts", "commissions"].includes(kind))
       return finance;
@@ -100,7 +103,7 @@ export async function lifecycle(db) {
     const method =
       values.action === "assign"
         ? assign
-        : ["prospects", "leads", "followups"].includes(values.kind)
+        : ["prospects", "leads", "followups", "activities"].includes(values.kind)
           ? crmWrite
           : commercialWrite;
     const path = await serial(db, (tx) => method({ tx, member, request: randomUUID() }, form));
@@ -123,7 +126,13 @@ export async function lifecycle(db) {
       who,
     );
   await delegate(await fetchRow(original.customerId), manager);
-  const lead = await delegate(original, manager);
+  assert.deepEqual(await stageSuggestions(db, salesperson), []);
+  let lead = await delegate(original, manager);
+  const suggestions = () => stageSuggestions(db, salesperson);
+  assert.deepEqual(
+    (await suggestions()).map((item) => item.id),
+    [lead.id],
+  );
   await assert.rejects(move(lead, "won"), /unavailable/);
   async function approve(row) {
     const pending = await move(row, "pending_approval");
@@ -143,6 +152,7 @@ export async function lifecycle(db) {
     priority: "normal",
     due: due + "T10:00",
   });
+  assert.deepEqual(await suggestions(), []);
   await db.job.updateMany({
     where: { recordId: task.id },
     data: { scheduledAt: new Date(Date.now() - 60000) },
@@ -151,21 +161,43 @@ export async function lifecycle(db) {
   assert.equal(claims.filter(Boolean).length, 1);
   assert.equal(await db.notification.count({ where: { href: "/followups/" + task.id } }), 1);
   await move(task, "completed", { outcome: "interested" });
+  assert.deepEqual(await suggestions(), []);
+  lead = await move(lead, "discovery");
+  assert.equal((await suggestions())[0].action, "Confirm requirements");
   await assert.rejects(move(task, "completed", { outcome: "duplicate" }));
+  await assert.rejects(save("activities", { sourceId: lead.id }), /recorded automatically/);
   assert.equal(await db.workRecord.count({ where: { kind: "activities" } }), 1);
+  const fields = {
+    category: "IT",
+    amount: "1200",
+    type: "recurring",
+  };
+  for (const member of [salesperson, manager, reviewer]) {
+    await assert.rejects(
+      write({ kind: "products", action: "save", title: "Test products", ...fields }, member),
+      /permission to create products/,
+    );
+  }
+  const monthly = await save("products", { ...fields, title: "Monthly service" });
+  assert.equal(monthly.fields.taxRate, "0");
+  await move(monthly, "published");
+  const untaxed = await save("quotes", {
+    sourceId: lead.id,
+    product: monthly.id,
+    quantity: "1",
+    terms: "Monthly",
+    due,
+  });
+  assert.equal(untaxed.amount.toString(), "1200");
+  assert.equal(monthly.fields.months, "1");
+  assert.equal(monthly.fields.project, "no");
   const product = await move(
-    await save("products", {
-      code: "S1",
-      unit: "year",
-      category: "IT",
-      amount: "1200",
-      taxRate: "10",
-      type: "recurring",
-      months: "12",
-      project: "yes",
-    }),
+    await save("products", { ...fields, taxRate: "10", months: "12", project: "yes" }),
     "published",
   );
+  assert.equal(product.code, null);
+  assert.equal(product.fields.unit, undefined);
+  assert.match(product.number, /^PRD-/);
   const list = () =>
     save("price-lists", {
       start: today.toString(),

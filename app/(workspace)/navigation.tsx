@@ -50,7 +50,7 @@ const groups: [string, Item[]][] = [
     [
       ["prospects", ContactRound],
       ["leads", Handshake],
-      ["leads", SquareKanban, "Pipeline", "/sales/pipeline"],
+      ["leads", SquareKanban, "Sales Stages", "/sales/pipeline"],
       ["activities", Activity],
       ["quotes", FileText],
       ["orders", FileCheck2],

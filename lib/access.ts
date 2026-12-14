@@ -25,4 +25,4 @@ export async function requireMember() {
   return context.member;
 }
 export type Member = Awaited<ReturnType<typeof requireMember>>;
-export { grants, can, orgAccess } from "./permissions.ts";
+export { grants, can, canGrantCustomPermission, orgAccess } from "./permissions.ts";

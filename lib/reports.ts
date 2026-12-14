@@ -21,7 +21,7 @@ export const reports: Record<string, [string, string, string[]]> = {
   ],
   "receivable-aging": ["Receivables aging", "invoices", ["Due", "Balance", "Days past due", "Bucket"]],
   "customer-history": ["Customer history", "customers", ["Source", "Industry", "Created"]],
-  "product-performance": ["Product performance", "orders", ["SKU", "Units", "Discount", "Net"]],
+  "product-performance": ["Product performance", "orders", ["Product ref", "Units", "Discount", "Net"]],
   projects: ["Projects", "projects", ["Start", "Due", "Progress"]],
   "renewal-performance": ["Renewal performance", "renewals", ["Cycle", "Due", "Amount"]],
   commission: ["Commissions", "commissions", ["Policy", "Rate (%)", "Basis", "Amount"]],

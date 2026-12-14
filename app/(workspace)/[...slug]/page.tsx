@@ -26,7 +26,7 @@ async function Workspace(props: PageProps<"/[...slug]">) {
     where: { organizationId, recipientId: member.id, readAt: null },
   });
   const [base, section, item] = slug;
-  const quick = ["prospects", "leads", "activities", "followups", "quotes"].filter(
+  const quick = ["prospects", "leads", "followups", "quotes"].filter(
     (k) => can(member, k + ".view") && can(member, k + ".create"),
   );
   let content;

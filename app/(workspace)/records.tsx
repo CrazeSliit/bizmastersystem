@@ -4,6 +4,8 @@ import { Temporal } from "@js-temporal/polyfill";
 import { getDb } from "@/lib/db";
 import { can, orgAccess, type Member } from "@/lib/access";
 import { ImportCustomers } from "./import";
+import { ProductName } from "./product-name";
+import { nextStep, stageSuggestions, suggestionSize } from "@/lib/followups";
 import { modules, recordPath, editable, requiredReason } from "@/lib/modules";
 import { scope, visible, localTime, assignable, type Values } from "@/lib/records";
 import type { WorkRecord, Prisma } from "@/lib/generated/prisma/client";
@@ -117,6 +119,17 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
     );
   }
   const values = { ...((row?.fields ?? {}) as Values) };
+  const linked =
+    kind === "followups" && !row && params.source && /^[a-f0-9-]{36}$/.test(params.source)
+      ? await getDb().workRecord.findFirst({
+          where: { ...visible(member, mod.sources), id: params.source },
+          select: { id: true, title: true, kind: true, number: true, status: true },
+        })
+      : null;
+  const step = linked && nextStep(linked.kind, linked.status);
+  if (linked?.kind === "invoices") values.type = "payment reminder";
+  if (linked?.kind === "renewals") values.type = "renewal reminder";
+  if (linked) values.priority = "normal";
   const templateType = (
     { projects: "project checklist", quotes: "quote terms", invoices: "invoice terms" } as Values
   )[kind];
@@ -164,23 +177,38 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
             </div>
           )}
           <div className="grid2">
-            <Field
-              name="title"
-              label={
-                kind === "customers"
-                  ? "Display name"
-                  : kind === "prospects"
-                    ? "Person or company"
-                    : kind === "leads"
-                      ? "Opportunity"
-                      : "Title"
-              }
-              value={row?.title}
-              required
-            />
+            {kind === "products" ? (
+              <ProductName title={row?.title} category={values.category} />
+            ) : (
+              <Field
+                name="title"
+                label={
+                  kind === "customers"
+                    ? "Display name"
+                    : kind === "prospects"
+                      ? "Person or company"
+                      : kind === "leads"
+                        ? "Opportunity"
+                        : "Title"
+                }
+                value={
+                  row?.title ??
+                  (linked && step ? (step + " · " + linked.title).slice(0, 255) : undefined)
+                }
+                required
+              />
+            )}
             {!row &&
               mod.sources &&
-              (kind === "invoices" && params.source ? (
+              (linked ? (
+                <Field
+                  name="sourceId"
+                  label="Related record"
+                  required
+                  value={linked.id}
+                  options={[[linked.id, linked.number + " · " + linked.title]]}
+                />
+              ) : kind === "invoices" && params.source ? (
                 <input type="hidden" name="sourceId" value={params.source} />
               ) : (
                 <Choices
@@ -192,20 +220,28 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
                   }
                 />
               ))}
-            {mod.fields.map((f) => (
-              <Field
-                key={f.name}
-                {...f}
-                options={f.options?.map((v) => [v, label(v)])}
-                value={values[f.name] ?? f.options?.[0]}
-              />
-            ))}
+            {mod.fields
+              .filter((f) => kind !== "products" || !["category", "project", "months"].includes(f.name))
+              .map((f) => (
+                <Field
+                  key={f.name}
+                  {...f}
+                  placeholder={f.name === "taxRate" ? "Optional (defaults to 0%)" : undefined}
+                  options={f.options?.map((v) => [
+                    v,
+                    kind === "products" && v === "recurring" && !values.months
+                      ? "Recurring (monthly)"
+                      : label(v),
+                  ])}
+                  value={values[f.name] ?? f.options?.[0]}
+                />
+              ))}
             {["customers", "prospects"].includes(kind) && (
               <Field name="reason" label="Reason to keep a possible duplicate" />
             )}
           </div>
           <ExtraFields member={member} kind={kind} row={row} sourceId={params.source} />
-          {["prospects", "leads", "activities"].includes(kind) && can(member, "followups.create") && (
+          {["prospects", "leads"].includes(kind) && can(member, "followups.create") && (
             <FollowFields />
           )}
           <p>Times use {member.organization.timezone}.</p>
@@ -467,6 +503,59 @@ export function filters({ member, kind, params }: View): Prisma.WorkRecordWhereI
     ownerId: params.mine ? member.id : undefined,
   };
 }
+async function StageFollowups({ member, params }: Pick<View, "member" | "params">) {
+  const page = Math.max(1, Math.min(10000, Number.parseInt(params.stagePage ?? "1") || 1));
+  const items = await stageSuggestions(getDb(), member, (page - 1) * suggestionSize);
+  const href = (n: number) => "?" + new URLSearchParams({ ...params, stagePage: String(n) });
+  return (
+    <Card title="Next steps by stage">
+      {items.length === 0 && <p>No unscheduled follow-ups for these stages.</p>}
+      <div className="stage-list">
+        {items.slice(0, suggestionSize).map((item) => (
+          <div className="stage-item" key={item.id}>
+            <div>
+              <div className="row">
+                <strong>{label(modules[item.kind].singular)}</strong>
+                <Badge status={item.status} />
+              </div>
+              <Link href={recordPath(item.kind, item.id)}>
+                {item.number} · {item.title}
+              </Link>
+            </div>
+            <div>
+              <strong>{item.action}</strong>
+              <p>
+                {item.owner.displayName}
+                {item.dueAt &&
+                  " · " +
+                    (item.kind === "quotes" ? "Valid through " : "Target date ") +
+                    item.dueAt.toLocaleDateString("en-GB", {
+                      dateStyle: "medium",
+                      timeZone: member.organization.timezone,
+                    })}
+              </p>
+            </div>
+            {can(member, "followups.create") && (
+              <Link
+                className="secondary"
+                href={"/followups/new?source=" + item.id}
+                aria-label={"Schedule follow-up for " + item.number}
+              >
+                Schedule
+              </Link>
+            )}
+          </div>
+        ))}
+      </div>
+      {(page > 1 || items.length > suggestionSize) && (
+        <div className="between">
+          {page > 1 && <Link href={href(page - 1)}>Previous steps</Link>}
+          {items.length > suggestionSize && <Link href={href(page + 1)}>More steps</Link>}
+        </div>
+      )}
+    </Card>
+  );
+}
 async function List({ member, kind, params, mode }: View & { mode?: string }) {
   const mod = modules[kind];
   const db = getDb();
@@ -508,6 +597,14 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
     }),
     db.workRecord.groupBy({ by: ["status"], where, _count: true, _sum: { amount: true } }),
   ]);
+  const sourceIds =
+    kind === "followups" ? rows.flatMap((row) => (row.sourceId ? [row.sourceId] : [])) : [];
+  const sources = sourceIds.length
+    ? await db.workRecord.findMany({
+        where: { ...visible(member, mod.sources), id: { in: sourceIds } },
+        select: { id: true, number: true, kind: true, status: true },
+      })
+    : [];
   const other = (
     {
       leads: "sales/pipeline",
@@ -522,7 +619,7 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
         title={
           board
             ? kind === "leads"
-              ? "Sales pipeline"
+              ? "Sales Stages"
               : "Project board"
             : calendar
               ? mod.label + " calendar"
@@ -541,7 +638,7 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
         )}
         {other && (
           <Link href={mode ? recordPath(kind) : "/" + other} className="secondary">
-            {mode ? "List" : label(other.split("/").at(-1)!)}
+            {mode ? "List" : kind === "leads" ? "Sales Stages" : label(other.split("/").at(-1)!)}
           </Link>
         )}
       </Heading>
@@ -550,7 +647,8 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
           Imported {params.imported} customers. Skipped {params.skipped} duplicates.
         </p>
       )}
-      <Card>
+      {kind === "followups" && !calendar && <StageFollowups member={member} params={params} />}
+      <Card title={kind === "followups" && !calendar ? "Scheduled follow-ups" : undefined}>
         <Filter params={params}>
           <select name="status" aria-label="Status" defaultValue={params.status}>
             <option value="">All statuses</option>
@@ -612,7 +710,15 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
               ))}
             </div>
             <Table
-              columns={["Record", "Status", "Owner", ...(mod.money ? ["Value"] : []), "Due", "Created"]}
+              columns={[
+                "Record",
+                "Status",
+                ...(kind === "followups" ? ["Related stage"] : []),
+                "Owner",
+                ...(mod.money ? ["Value"] : []),
+                "Due",
+                "Created",
+              ]}
               rows={rows.map((r) => [
                 <RecordLink key={r.id} row={r} />,
                 <Badge
@@ -623,6 +729,17 @@ async function List({ member, kind, params, mode }: View & { mode?: string }) {
                       : r.status
                   }
                 />,
+                ...(kind === "followups"
+                  ? [
+                      sources
+                        .filter((s) => s.id === r.sourceId)
+                        .map((s) => (
+                          <Link key={s.id} href={recordPath(s.kind, s.id)}>
+                            {s.number} · {label(s.status)}
+                          </Link>
+                        )),
+                    ]
+                  : []),
                 r.owner.displayName,
                 ...(mod.money ? [money(r.amount)] : []),
                 date(r.dueAt, zone),
@@ -668,6 +785,7 @@ export async function Records({
     );
   if (extra) notFound();
   if (!item || ["board", "pipeline", "calendar"].includes(item)) return <List {...view} mode={item} />;
+  if (kind === "activities" && item === "new") redirect(recordPath(kind));
   if (item === "new") return <Editor {...view} />;
   if (!/^[a-f0-9-]{36}$/.test(item)) notFound();
   const row = await getDb().workRecord.findFirst({ where: { ...scope(member, kind), id: item } });

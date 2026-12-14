@@ -11,6 +11,7 @@ import { ItemGrid } from "./items";
 import { recordPath } from "@/lib/modules";
 import Link from "next/link";
 import { Brand, Letterhead } from "../brand";
+import { QuotePreview } from "./quote-preview";
 
 export async function ExtraFields({
   member,
@@ -159,6 +160,8 @@ export async function Document({
     where: { organizationId: member.organizationId, documentId: row.id },
     orderBy: { position: "asc" },
   });
+  if (preview && row.kind === "quotes")
+    return <QuotePreview row={row} lines={lines} organization={member.organization} />;
   const values = row.kind === "invoices" && row.status === "issued" ? await balance(db, row) : null;
   const receipt = row.kind === "payments" && ["posted", "reconciled", "reversed"].includes(row.status);
   const credit = row.kind === "credit-notes" && row.status === "issued";

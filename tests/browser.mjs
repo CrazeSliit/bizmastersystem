@@ -219,6 +219,12 @@ try {
     where: { kind: "prospects", title: "Test customer" },
   });
   assert.deepEqual(prospect.fields, { source: "observation", priority: "normal" });
+  await page.goto(origin + "/followups");
+  await page.getByText("Make first contact").waitFor();
+  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await page.getByRole("link", { name: "Schedule follow-up for " + prospect.number }).click();
+  assert.equal(await page.getByLabel("Related record").inputValue(), prospect.id);
+  assert.match(await page.locator('input[name="title"]').inputValue(), /Make first contact/);
   await page.setViewportSize({ width: 1400, height: 920 });
   await page.goto(origin + "/sales/prospects/new");
   await page.locator("[name=title]").fill("Test customer");
@@ -258,6 +264,27 @@ try {
   await lifecycle(db);
   await verifyApi(page.request, origin, db);
   await verifyPages(page.request, origin, db);
+  await page.goto(origin + "/sales/activities/new");
+  await page.waitForURL(origin + "/sales/activities");
+  await page.getByRole("heading", { name: "Activities", exact: true }).waitFor();
+  assert.equal(await page.locator('a[href*="/sales/activities/new"]').count(), 0);
+  const quote = await db.workRecord.findFirstOrThrow({ where: { kind: "quotes", status: "draft" } });
+  await page.goto(origin + "/quotes/" + quote.id + "/preview");
+  const sheet = page.getByRole("article", { name: "Quotation" });
+  await sheet.getByText(quote.number, { exact: true }).waitFor();
+  await checkBrand(".letterhead", "Picture2.png");
+  assert.equal(await sheet.getByRole("columnheader", { name: "Discount" }).count(), 0);
+  for (const width of [1400, 360]) {
+    await page.setViewportSize({ width, height: 920 });
+    assert(await sheet.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    if (process.env.VISUAL_CHECK) await sheet.screenshot({ path: ".next/quote-" + width + ".png" });
+  }
+  await page.setViewportSize({ width: 1400, height: 920 });
+  await page.emulateMedia({ media: "print" });
+  assert.equal(await page.getByText("Print or save PDF").isVisible(), false);
+  const pdf = await page.pdf({ format: "A4", printBackground: true });
+  assert.equal(pdf.toString("latin1").match(/\/Type \/Page\b/g)?.length, 1);
+  await page.emulateMedia({ media: "screen" });
   const issued = await db.workRecord.findFirstOrThrow({ where: { kind: "invoices", status: "issued" } });
   await page.goto(origin + "/invoices/" + issued.id + "/preview");
   await checkBrand(".letterhead", "Picture2.png");
@@ -291,6 +318,24 @@ try {
     await page.locator("main h1").first().waitFor();
     assert.equal(await page.getByText("Unable to load this page").count(), 0, route);
     assert.equal(await page.getByText("Page unavailable").count(), 0, route);
+  }
+  await page.goto(origin + "/catalog/products/new");
+  assert.equal(await page.locator('[name="unit"]').count(), 0);
+  assert.equal(await page.locator('[name="months"], [name="project"]').count(), 0);
+  await page.getByLabel("Price (LKR)", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Approved tax rate (%)").getAttribute("required"), null);
+  assert.equal(await page.locator('input[name="code"]').count(), 0);
+  await page.getByLabel("Product or service name").fill("AI WhatsApp Chatbot");
+  assert.equal(await page.locator('input[name="category"]').inputValue(), "BIZ Tech Hub");
+  for (const [name, category] of [
+    ["BIZny Sales Agent (Voice)", "BIZny Call Agents"],
+    ["BIZny AI HR Agent", "BIZny Agentic Solutions"],
+    ["BIZny ERP System", "BIZny Business Systems"],
+    ["BIZny White-Label Solution", "BIZny Enterprise"],
+  ]) {
+    assert.equal(await page.locator(`#bizmaster-services option[value="${name}"]`).count(), 1);
+    await page.getByLabel("Product or service name").fill(name);
+    assert.equal(await page.locator('input[name="category"]').inputValue(), category);
   }
   for (const format of ["xlsx", "csv"]) {
     const download = await page.request.get(origin + "/api/v1/reports/invoice-summary?format=" + format);

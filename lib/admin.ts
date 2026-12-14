@@ -2,7 +2,7 @@ import "server-only";
 import { currentGrant } from "./member.ts";
 import { z } from "zod";
 import { invite, staff, type Tx } from "./identity.ts";
-import { orgAccess, type Member } from "./permissions.ts";
+import { canGrantCustomPermission, orgAccess, type Member } from "./permissions.ts";
 import { randomUUID } from "node:crypto";
 
 export class InputError extends Error {}
@@ -218,8 +218,8 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
     check(orgAccess(member, "roles.update"), "Access denied.");
     const permissions = form.getAll("permission").map((p) => text.parse(p));
     check(
-      permissions.every((key) => orgAccess(member, key)),
-      "You may grant only permissions you hold.",
+      permissions.every((key) => canGrantCustomPermission(member, key)),
+      "Choose only permissions you hold that are available to custom roles.",
     );
     const roleValues = { name: text.parse(input.name), description: text.parse(input.description) };
     const role = id
