@@ -23,6 +23,7 @@ export async function currentMember() {
 export async function requireMember() {
   const context = await currentMember();
   if (!context) redirect("/login");
+  if (context.member.mustChangePassword) redirect("/first-login");
   if (context.needsMfa) redirect("/mfa?enroll=1");
   return context.member;
 }

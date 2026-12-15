@@ -1,8 +1,9 @@
 import type { Member } from "./member.ts";
 export type { Member };
 export function isOrgAdmin(member: Member) {
-  return member.assignments.some(a =>
-    a.scopeType === "org" && a.role.isSystem && a.role.name === "System administrator");
+  return member.assignments.some(
+    (a) => a.scopeType === "org" && a.role.isSystem && a.role.name === "System administrator",
+  );
 }
 export function isSalesperson(member: Member) {
   return (
@@ -15,7 +16,8 @@ export function grants(member: Member, key: string) {
   const personal = !["products", "packages", "price-lists"].includes(key.split(".")[0]);
   return member.assignments
     .filter(
-      ({ role }) => key !== "products.create" || (role.isSystem && role.name === "System administrator"),
+      ({ role }) =>
+        key !== "products.create" || (role.isSystem && role.name === "System administrator"),
     )
     .flatMap((a) =>
       a.role.permissions
@@ -44,3 +46,16 @@ export const orgAccess = (member: Member, key: string) =>
   grants(member, key).some((g) => g.scope === "org");
 export const canGrantCustomPermission = (member: Member, key: string) =>
   key !== "products.create" && orgAccess(member, key);
+
+export function canAssignRole(member: Member, role: Member["assignments"][number]["role"]) {
+  if (
+    !orgAccess(member, "roles.update") ||
+    role.status !== "active" ||
+    role.archivedAt ||
+    role.organizationId !== member.organizationId
+  )
+    return false;
+  if (role.isSystem && ["System administrator", "Salesperson"].includes(role.name))
+    return isOrgAdmin(member);
+  return role.permissions.every((p) => orgAccess(member, p.permissionKey));
+}

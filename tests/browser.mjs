@@ -282,6 +282,11 @@ try {
     assert(await summary.getByText("LKR 400.00", { exact: true }).count() > 0);
   }
   console.log("Advance appears across all five performance pages");
+  await page.goto(origin + "/orders");
+  await page.getByRole("columnheader", { name: "Advance", exact: true }).waitFor();
+  const fullOrder = page.locator("tbody tr").filter({has:page.getByText("LKR 400.00", {exact:true})});
+  await fullOrder.locator('[data-state="paid_in_full"]').first().waitFor();
+  assert.equal(await fullOrder.first().locator("td").nth(6).textContent(), "LKR 0.00");
   // An old order invoiced today must not inflate today's outstanding sales.
   const priorSale = await db.workRecord.findFirstOrThrow({
     where: { kind: "orders", owner: { displayName: "sales-one" } },
@@ -503,6 +508,69 @@ try {
   await page.getByText("Imported 1 customers. Skipped 1 duplicates.").waitFor();
   assert.equal(await db.workRecord.count({ where: { kind: "customers" } }), 4);
   console.log("Reporting, export, board, calendar and duplicate import checks passed");
+  await page.goto(origin + "/admin/users");
+  await page.getByRole("link", { name: "Add staff" }).click();
+  const colleague = "new-admin@example.invalid";
+  await page.locator('input[name="name"]').fill("Second Admin");
+  await page.locator('input[name="email"]').fill(colleague);
+  await page.locator('select[name="initialRole"]').selectOption({label:"System administrator"});
+  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  const temporary = await page.locator('input[name="temporaryPassword"]').inputValue();
+  assert(temporary.length >= 12);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByText("Waiting for the first password change.").waitFor();
+  const created = await db.user.findFirstOrThrow({ where: { normalizedEmail: colleague } });
+  const newAdmin = await activeMember(db, created.authSubject);
+  assert.equal(newAdmin.assignments[0].role.name, "System administrator");
+  assert.equal(newAdmin.assignments[0].scopeType, "org");
+  await page.goto(origin + "/admin/users/new?mode=invite");
+  await page.locator('input[name="name"]').fill("Team officer");
+  await page.locator('input[name="email"]').fill("officer@example.invalid");
+  await page.locator('select[name="initialRole"]').selectOption({ label: "Project officer" });
+  await page.locator('select[name="teamId"]').selectOption({ label: "Tech Hub" });
+  await page.getByRole("button", { name: "Create invitation" }).click();
+  await page.getByRole("heading", { name: "Team officer" }).waitFor();
+  const officer = await db.user.findFirstOrThrow({
+    where: { normalizedEmail: "officer@example.invalid" },
+    include: { assignments: { include: { role: true } }, memberships: { include: { team: true } } },
+  });
+  assert.equal(officer.assignments[0].role.name, "Project officer");
+  assert.equal(officer.assignments[0].scopeType, "team");
+  assert.equal(officer.assignments[0].teamId, officer.memberships[0].teamId);
+  assert.equal(officer.memberships[0].team.name, "Tech Hub");
+  const staffPage = await browser.newPage();
+  staffPage.setDefaultTimeout(8000);
+  try {
+    const staffPost = (path, data) => staffPage.request.post(origin + "/api/auth/" + path, { ...options, data });
+    await staffPage.goto(origin + "/login");
+    await staffPage.locator("[name=email]").fill(colleague);
+    await staffPage.locator("[name=password]").fill(temporary);
+    await staffPage.locator("[name=password]").press("Enter");
+    await staffPage.waitForURL("**/first-login");
+    const blocked = await staffPage.request.get(origin + "/api/v1/me");
+    assert.equal(blocked.status(), 403);
+    assert((await blocked.text()).includes("PASSWORD_CHANGE_REQUIRED"));
+    assert.equal((await staffPost("two-factor/enable", { password: temporary })).status(), 403);
+    const replacePassword = async value => {
+      await staffPage.locator("[name=password]").fill(value);
+      await staffPage.locator("[name=confirm]").fill(value);
+      await staffPage.locator("[name=confirm]").press("Enter");
+    };
+    await replacePassword(temporary);
+    await staffPage.getByText(/Choose a password different/).waitFor();
+    const permanent = randomBytes(22).toString("hex");
+    await replacePassword(permanent);
+    await staffPage.waitForURL("**/mfa*");
+    assert.equal((await staffPost("first-password", { password: temporary })).status(), 403);
+    await staffPost("sign-out", {});
+    assert.equal((await staffPost("sign-in/email", {email: colleague,password: temporary})).status(), 401);
+    assert((await staffPost("sign-in/email", {email: colleague,password: permanent})).ok());
+    assert((await (await staffPage.request.get(origin + "/api/v1/me")).text()).includes("MFA_REQUIRED"));
+    await staffPost("sign-out", {});
+  } finally {
+    await staffPage.close();
+  }
+  console.log("Additional admin, mandatory first password change and MFA gate passed");
   for (const route of ["admin/users", "admin/roles", "admin/audit", "profile/security"]) {
     await page.goto(origin + "/" + route);
     await page.locator("main h1").first().waitFor();

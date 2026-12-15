@@ -2,7 +2,13 @@ import "server-only";
 import { currentGrant } from "./member.ts";
 import { z } from "zod";
 import { invite, staff, type Tx } from "./identity.ts";
-import { canGrantCustomPermission, isOrgAdmin, orgAccess, type Member } from "./permissions.ts";
+import {
+  canGrantCustomPermission,
+  canAssignRole,
+  isOrgAdmin,
+  orgAccess,
+  type Member,
+} from "./permissions.ts";
 import { hashPassword } from "better-auth/crypto";
 import { operationsTeams } from "./operations.ts";
 import { randomUUID } from "node:crypto";
@@ -100,7 +106,10 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
     };
     if (action === "branches.save") {
       if (id)
-        await tx.branch.update({ where: { ...where, id }, data: { ...values, updatedBy: actorId } });
+        await tx.branch.update({
+          where: { ...where, id },
+          data: { ...values, updatedBy: actorId },
+        });
       else {
         const branch = await tx.branch.create({ data: { ...values, ...data } });
         await tx.team.createMany({ data: operationsTeams(organizationId, branch.id, branch.code) });
@@ -111,29 +120,64 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
         branchId: uuid.parse(input.branchId),
         parentTeamId: input.parentTeamId ? uuid.parse(input.parentTeamId) : null,
       };
-      if (id) await tx.team.update({ where: { ...where, id }, data: { ...team, updatedBy: actorId } });
+      if (id)
+        await tx.team.update({ where: { ...where, id }, data: { ...team, updatedBy: actorId } });
       else await tx.team.create({ data: { ...team, ...data } });
     }
   } else if (action === "users.invite" || action === "users.create") {
     check(orgAccess(member, "users.create"), "Access denied.");
     const details = staff.parse(input);
     const branchId = uuid.parse(input.branchId);
-    await tx.branch.findFirstOrThrow({where: {id: branchId, organizationId, status: "active", archivedAt: null}});
+    await tx.branch.findFirstOrThrow({
+      where: { id: branchId, organizationId, status: "active", archivedAt: null },
+    });
     const temporary = action === "users.create";
     if (temporary || input.initialRole)
-      check(isOrgAdmin(member) && orgAccess(member,"roles.update"), "Only an organization administrator can provision staff.");
-    const role = input.initialRole ? await tx.role.findFirstOrThrow({
-      where: { organizationId, name: z.enum(["System administrator","Salesperson"]).parse(input.initialRole),
-        isSystem: true, status: "active", archivedAt: null },
-    }) : null;
+      check(
+        isOrgAdmin(member) && orgAccess(member, "roles.update"),
+        "Only an organization administrator can provision staff.",
+      );
+    const role =
+      input.initialRole && input.initialRole !== "later"
+        ? await tx.role.findFirstOrThrow({
+            where: {
+              organizationId,
+              id: uuid.parse(input.initialRole),
+              status: "active",
+              archivedAt: null,
+            },
+            include: { permissions: true },
+          })
+        : null;
+    if (role) check(canAssignRole(member, role), "You cannot assign this role.");
+    const needsTeam = role?.isSystem && role.name === "Project officer";
+    const teamId = needsTeam ? uuid.parse(input.teamId) : null;
+    if (teamId)
+      check(
+        await tx.team.findFirst({
+          where: { id: teamId, organizationId, branchId, status: "active", archivedAt: null },
+        }),
+        "Choose an active team in the selected branch.",
+      );
     const subject = temporary ? randomUUID() : null;
     if (subject) {
       const password = z.string().min(12).max(128).parse(input.temporaryPassword);
       check(password.trim().length >= 12, "Use at least 12 characters.");
-      await tx.identity.create({data:{
-        id: subject, name: details.name, email: details.email,
-        accounts: {create: {id:randomUUID(), providerId:"credential", accountId:subject, password: await hashPassword(password)}},
-      }});
+      await tx.identity.create({
+        data: {
+          id: subject,
+          name: details.name,
+          email: details.email,
+          accounts: {
+            create: {
+              id: randomUUID(),
+              providerId: "credential",
+              accountId: subject,
+              password: await hashPassword(password),
+            },
+          },
+        },
+      });
     }
     const user = await tx.user.create({
       data: {
@@ -149,12 +193,24 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
       },
     });
     if (role) {
+      if (teamId)
+        await tx.teamMembership.create({
+          data: { ...data, teamId, userId: user.id, roleInTeam: "member" },
+        });
       const grant = await tx.userRoleAssignment.create({
-        data: {...data, userId:user.id, roleId:role.id, scopeType:"org"},
+        data: {
+          ...data,
+          userId: user.id,
+          roleId: role.id,
+          teamId,
+          scopeType: teamId ? "team" : "org",
+        },
       });
-      await tx.auditEvent.create({data:{...audit,action:"users.grant",targetUserRoleAssignmentId:grant.id}});
+      await tx.auditEvent.create({
+        data: { ...audit, action: "users.grant", targetUserRoleAssignmentId: grant.id },
+      });
     }
-    if (temporary) await tx.auditEvent.create({data:{...audit,targetUserId:user.id}});
+    if (temporary) await tx.auditEvent.create({ data: { ...audit, targetUserId: user.id } });
     else await invite(tx, user, actorId);
     return "/admin/users/" + user.id;
   } else if (action.startsWith("users.") && id) {
@@ -165,7 +221,12 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
     else if (action === "users.revokeRole") {
       check(orgAccess(member, "roles.update"), "Access denied.");
       const grant = await tx.userRoleAssignment.findFirstOrThrow({
-        where: { id: uuid.parse(input.assignmentId), organizationId, userId: id, ...currentGrant() },
+        where: {
+          id: uuid.parse(input.assignmentId),
+          organizationId,
+          userId: id,
+          ...currentGrant(),
+        },
         include: { role: true },
       });
       check(
@@ -181,7 +242,12 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
       });
     } else if (action === "users.removeTeam") {
       const membership = await tx.teamMembership.findFirstOrThrow({
-        where: { id: uuid.parse(input.membershipId), organizationId, userId: id, effectiveTo: null },
+        where: {
+          id: uuid.parse(input.membershipId),
+          organizationId,
+          userId: id,
+          effectiveTo: null,
+        },
       });
       const active = await tx.userRoleAssignment.count({
         where: { organizationId, userId: id, teamId: membership.teamId, effectiveTo: null },
@@ -194,21 +260,23 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
     } else if (action === "users.team") {
       const teamId = uuid.parse(input.teamId);
       await tx.team.findUniqueOrThrow({
-        where: { id: teamId, organizationId, status: "active", branchId: target.primaryBranchId ?? "" },
+        where: {
+          id: teamId,
+          organizationId,
+          status: "active",
+          branchId: target.primaryBranchId ?? "",
+        },
       });
-      await tx.teamMembership.create({ data: { ...data, userId: id, teamId, roleInTeam: "member" } });
+      await tx.teamMembership.create({
+        data: { ...data, userId: id, teamId, roleInTeam: "member" },
+      });
     } else if (action === "users.grant") {
       check(orgAccess(member, "roles.update"), "Access denied.");
       const role = await tx.role.findUniqueOrThrow({
         where: { id: uuid.parse(input.roleId), organizationId, status: "active" },
         include: { permissions: true },
       });
-      check(
-        role.isSystem && ["System administrator","Salesperson"].includes(role.name)
-          ? isOrgAdmin(member)
-          : role.permissions.every((p) => orgAccess(member, p.permissionKey)),
-        "You may grant only permissions you hold.",
-      );
+      check(canAssignRole(member, role), "You cannot assign this role.");
       const scopeType = z.enum(["org", "branch", "team", "own", "assigned"]).parse(input.scope);
       if (role.isSystem && ["System administrator", "Salesperson"].includes(role.name))
         check(scopeType === "org", "Use org to apply this role’s built-in permission scopes.");
@@ -229,7 +297,9 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
           "Add this colleague to the team first.",
         );
       if (branchId)
-        await tx.branch.findUniqueOrThrow({ where: { id: branchId, organizationId, status: "active" } });
+        await tx.branch.findUniqueOrThrow({
+          where: { id: branchId, organizationId, status: "active" },
+        });
       await tx.userRoleAssignment.create({
         data: { ...data, userId: id, roleId: role.id, scopeType, teamId, branchId },
       });
@@ -239,7 +309,12 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
         "Account state changed.",
       );
       const admin = await tx.userRoleAssignment.findFirst({
-        where: { userId: id, organizationId, role: { name: "System administrator" }, ...currentGrant() },
+        where: {
+          userId: id,
+          organizationId,
+          role: { name: "System administrator" },
+          ...currentGrant(),
+        },
       });
       check(
         !admin ||

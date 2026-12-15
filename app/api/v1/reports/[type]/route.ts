@@ -11,7 +11,7 @@ export async function GET(request: Request, { params }: RouteContext<"/api/v1/re
   const query = Object.fromEntries(new URL(request.url).searchParams);
   if (
     !ctx ||
-    ctx.needsMfa ||
+    ctx.member.mustChangePassword || ctx.needsMfa ||
     !allowed(ctx.member, type) ||
     (query.format && !allowed(ctx.member, type, "export"))
   )

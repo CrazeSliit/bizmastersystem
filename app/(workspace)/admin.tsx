@@ -5,6 +5,8 @@ import { canGrantCustomPermission, orgAccess, type Member } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { currentMember } from "@/lib/access";
 import { Form, PasswordChange } from "./controls";
+import { StaffRole, TemporaryPassword } from "./staff-access";
+import { canAssignRole, isOrgAdmin } from "@/lib/permissions";
 import {
   Card,
   Field,
@@ -255,7 +257,9 @@ export async function Admin({
         <Heading title="System health" />
         <Card title="Database">
           <Badge status="connected" />
-          <p>Pending mail · {await db.mailJob.count({ where: { organizationId, state: "pending" } })}</p>
+          <p>
+            Pending mail · {await db.mailJob.count({ where: { organizationId, state: "pending" } })}
+          </p>
           <p>Backup and storage monitoring · Unknown</p>
           <Link href="/admin/system">Refresh</Link>
         </Card>
@@ -283,23 +287,67 @@ export async function Admin({
   const options = (items: { id: string; name: string }[]): [string, string][] =>
     items.map((v) => [v.id, v.name]);
   if (section === "users") {
-    if (item === "new")
+    const assignable = roles
+      .filter((role) => canAssignRole(member, role))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (item === "new") {
+      if (!orgAccess(member, "users.create")) redirect("/403");
+      const provision = isOrgAdmin(member) && orgAccess(member, "roles.update");
+      const temporary = provision && params.mode !== "invite";
       return (
         <>
-          <Heading title="Invite a colleague" />
+          <Heading title={temporary ? "Add staff" : "Invite a colleague"}>
+            {provision && (
+              <Link
+                className="secondary"
+                href={temporary ? "/admin/users/new?mode=invite" : "/admin/users/new"}
+              >
+                {temporary ? "Use email invitation" : "Use temporary password"}
+              </Link>
+            )}
+          </Heading>
           <Card>
-            <Form action="users.invite" label="Create invitation" back="/admin/users">
+            <Form
+              key={String(temporary)}
+              action={temporary ? "users.create" : "users.invite"}
+              label={temporary ? "Create account" : "Create invitation"}
+              back="/admin/users"
+            >
               <div className="grid2">
                 <Field name="name" label="Full name" required />
                 <Field name="email" type="email" label="Work email" required />
                 <Field name="code" label="Staff code" />
-                <Field name="branchId" label="Branch" required options={options(branches)} />
+                <StaffRole
+                  primaryBranchId={member.primaryBranchId}
+                  branches={branches
+                    .filter((b) => b.status === "active" && !b.archivedAt)
+                    .map(({ id, name }) => ({ id, name }))}
+                  teams={teams
+                    .filter((t) => t.status === "active" && !t.archivedAt)
+                    .map(({ id, name, branchId }) => ({ id, name, branchId }))}
+                  roles={
+                    provision
+                      ? assignable.map(({ id, name, isSystem }) => ({
+                          id,
+                          name,
+                          teamRequired: isSystem && name === "Project officer",
+                        }))
+                      : []
+                  }
+                />
               </div>
-              <p>Invitations expire in 24 hours. Assign access on the staff profile.</p>
+              {provision && (
+                <p>
+                  Only roles you can grant are listed. Choose Assign later to set access on the
+                  staff profile.
+                </p>
+              )}
+              {temporary ? <TemporaryPassword /> : <p>Invitations expire in 24 hours.</p>}
             </Form>
           </Card>
         </>
       );
+    }
     if (item) {
       const user = await db.user.findFirst({
         where: { ...where, id: item },
@@ -317,6 +365,9 @@ export async function Admin({
             <Badge status={user.status} />
           </Heading>
           <Card title={user.normalizedEmail}>
+            {user.mustChangePassword && (
+              <p className="notice">Waiting for the first password change.</p>
+            )}
             <p>
               {user.primaryBranch?.name} · {user.employeeCode || "No staff code"}
             </p>
@@ -349,7 +400,8 @@ export async function Admin({
                 <div className="between" key={a.id}>
                   <p>
                     {a.role.name} · {a.scopeType}
-                    {a.effectiveTo && " · Expires " + date(a.effectiveTo, member.organization.timezone)}
+                    {a.effectiveTo &&
+                      " · Expires " + date(a.effectiveTo, member.organization.timezone)}
                   </p>
                   {user.id !== member.id && orgAccess(member, "roles.update") && (
                     <Form
@@ -364,12 +416,12 @@ export async function Admin({
                 </div>
               ))}
               <p>
-                Use org for the Salesperson role. It limits sales records to their owner and shares the
-                catalog.
+                Use org for the Salesperson role. It limits sales records to their owner and shares
+                the catalog.
               </p>
               {user.id !== member.id && orgAccess(member, "roles.update") && (
                 <Form {...props} action="users.grant" label="Grant access">
-                  <Field name="roleId" label="Role" options={options(roles)} required />
+                  <Field name="roleId" label="Role" options={options(assignable)} required />
                   <Field
                     name="scope"
                     label="Scope"
@@ -426,7 +478,7 @@ export async function Admin({
       <>
         <Heading
           title="Staff"
-          create={orgAccess(member, "users.create") ? ["/admin/users/new", "Invite staff"] : undefined}
+          create={orgAccess(member, "users.create") ? ["/admin/users/new", "Add staff"] : undefined}
         />
         <Card>
           <Filter params={params} />
@@ -439,7 +491,14 @@ export async function Admin({
               u.normalizedEmail,
               u.primaryBranch?.name,
               u.assignments.map((a) => a.role.name).join(", "),
-              <Badge key={u.id} status={u.status} />,
+              <Badge
+                key={u.id}
+                status={
+                  u.mustChangePassword && u.status === "active"
+                    ? "password_change_required"
+                    : u.status
+                }
+              />,
             ])}
           />
           <Pager params={params} total={await db.user.count({ where: filter })} />

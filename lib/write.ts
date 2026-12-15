@@ -16,7 +16,9 @@ export async function writeRequest(signedIn: Member, form: FormData) {
   const db = getDb();
   const key = z.uuid().parse(form.get("request"));
   // Never persist a fast digest of a temporary password in the request log.
-  const entries = Array.from(form).filter(([name]) => !name.startsWith("$ACTION") && name !== "temporaryPassword");
+  const entries = Array.from(form).filter(
+    ([name]) => !name.startsWith("$ACTION") && name !== "temporaryPassword",
+  );
   entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const digest = createHash("sha256").update(JSON.stringify(entries));
   const file = form.get("attachment");
@@ -25,7 +27,9 @@ export async function writeRequest(signedIn: Member, form: FormData) {
   const request = { organizationId: signedIn.organizationId, actorId: signedIn.id, key };
   function replay(previous: { hash: string; path: string }) {
     if (previous.hash !== hash)
-      throw new RequestConflict("This form was submitted with different values. Reload to continue.");
+      throw new RequestConflict(
+        "This form was submitted with different values. Reload to continue.",
+      );
     return previous.path;
   }
   try {
@@ -38,7 +42,8 @@ export async function writeRequest(signedIn: Member, form: FormData) {
       if (previous) return replay(previous);
       await tx.requestLog.create({ data: { ...request, hash, path: "" } });
       const kind = form.get("kind");
-      if (kind && !Object.hasOwn(modules, String(kind))) throw new InputError("Unknown record type.");
+      if (kind && !Object.hasOwn(modules, String(kind)))
+        throw new InputError("Unknown record type.");
       let write = commerceOrCrm(String(kind));
       if (form.get("action") === "assign") write = assign;
       if (kind === "customers" && form.get("action") === "import") write = importCustomers;
@@ -55,7 +60,9 @@ export async function writeRequest(signedIn: Member, form: FormData) {
   } catch (error) {
     // Another transaction may have committed the key since our snapshot was taken.
     if (error instanceof Error && "code" in error && error.code === "P2002") {
-      const prior = await db.requestLog.findUnique({ where: { organizationId_actorId_key: request } });
+      const prior = await db.requestLog.findUnique({
+        where: { organizationId_actorId_key: request },
+      });
       if (prior) return replay(prior);
     }
     throw error;

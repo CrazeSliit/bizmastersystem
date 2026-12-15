@@ -1,5 +1,6 @@
 import { CollectionProgress } from "./collection-progress";
 import { targetProgress } from "@/lib/performance";
+import { orderPayments } from "@/lib/invoicing";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Temporal } from "@js-temporal/polyfill";
@@ -755,6 +756,7 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
     }),
     db.workRecord.groupBy({ by: ["status"], where, _count: true, _sum: { amount: true } }),
   ]);
+  const payments = kind === "orders" ? await orderPayments(db, member.organizationId, rows) : [];
   const progress = kind === "targets" ? await Promise.all(rows.map(row => targetProgress(db,member,row))) : [];
   const sourceIds =
     kind === "followups" ? rows.flatMap((row) => (row.sourceId ? [row.sourceId] : [])) : [];
@@ -929,10 +931,11 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
               columns={[
                 "Record",
                 "Status",
+                ...(kind === "orders" ? ["Payment status", "Order total", "Advance", "Total received", "Balance due"] : []),
                 ...(kind === "followups" ? ["Related stage"] : []),
                 ...(adminQuotes ? ["Customer", "Created by"] : []),
                 "Owner",
-                ...(mod.money ? ["Value"] : []),
+                ...(mod.money && kind !== "orders" ? ["Value"] : []),
                 ...(kind === "targets" ? ["Actual", "Attainment"] : []),
                 "Due",
                 "Created",
@@ -948,6 +951,13 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
                       : displayStage(kind, r.status)
                   }
                 />,
+                ...(kind === "orders" ? [
+                  <Badge key={r.id} status={payments[index].status} />,
+                  money(r.amount),
+                  money(payments[index].advance),
+                  money(payments[index].received),
+                  money(payments[index].due),
+                ] : []),
                 ...(kind === "followups"
                   ? [
                       sources
@@ -961,7 +971,7 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
                   : []),
                 ...(adminQuotes ? [(r.fields as Values).customer || "—", r.creator.displayName] : []),
                 r.owner.displayName,
-                ...(mod.money ? [money(r.amount)] : []),
+                ...(mod.money && kind !== "orders" ? [money(r.amount)] : []),
                 ...(kind === "targets" ? [money(progress[index].actual), progress[index].attainment] : []),
                 date(r.dueAt, zone),
                 date(r.createdAt, zone),

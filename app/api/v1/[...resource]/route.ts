@@ -42,6 +42,7 @@ async function handle(request: Request, context: RouteContext<"/api/v1/[...resou
   try {
     const ctx = await currentMember();
     if (!ctx) return fail(401, "UNAUTHORIZED", "Sign in to continue.");
+    if (ctx.member.mustChangePassword) return fail(403, "PASSWORD_CHANGE_REQUIRED", "Set your own password.");
     if (ctx.needsMfa) return fail(403, "MFA_REQUIRED", "Complete verification.");
     const { member: m } = ctx;
     const db = getDb();

@@ -558,13 +558,19 @@ tbody tr:hover {
   [data-state="success"],
   [data-state="active"],
   [data-state="paid"],
+  [data-state="paid_in_full"],
+  [data-state="settled_with_credit"],
   [data-state="won"],
   [data-state="completed"]
 ) {
   color: #12764a;
   background: #e2f8ee;
 }
-.badge:is([data-state="denied"], [data-state="lost"], [data-state="disabled"], [data-state="overdue"]) {
+.badge[data-state="partially_paid"] {
+  color: #854a0e;
+  background: #fff2cf;
+}
+.badge:is([data-state="unpaid"], [data-state="denied"], [data-state="lost"], [data-state="disabled"], [data-state="overdue"]) {
   color: #b42334;
   background: #fff0f1;
 }

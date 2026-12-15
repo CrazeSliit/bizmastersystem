@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { commercialWrite, balance } from "../lib/commerce.ts";
+import { orderPayments } from "../lib/invoicing.ts";
 import { crmWrite, assign } from "../lib/records.ts";
 import { serial } from "../lib/transaction.ts";
 import { runNext } from "../lib/jobs.ts";
@@ -62,6 +63,14 @@ export async function lifecycle(db) {
   }
   const salesperson = await employee("sales-one", "Salesperson");
   const administrator = await employee("catalog-admin", "System administrator");
+  const restrictedRole = await db.role.findFirstOrThrow({ where: { organizationId, name: "Finance" } });
+  const invite = new FormData();
+  for (const [key, value] of Object.entries({
+    action: "users.invite", email: "blocked@example.invalid", name: "Blocked grant",
+    branchId: primaryBranchId, initialRole: restrictedRole.id,
+  })) invite.set(key, value);
+  await assert.rejects(serial(db, tx => adminWrite(tx, administrator, invite)), /cannot assign/);
+  assert.equal(await db.user.count({where:{normalizedEmail:"blocked@example.invalid"}}), 0);
   for (const kind of ["prospects", "leads", "activities", "followups", "orders", "quotes", "invoices", "payments", "credit-notes", "commissions", "payouts", "reports"]) {
     assert(orgAccess(administrator, kind + ".view"));
     for (const action of ["create", "update", "approve", "export"])
@@ -396,6 +405,10 @@ export async function lifecycle(db) {
     /exceeds/,
   );
   const handed = await move(delivery, "advance_received", receipt, salesperson);
+  const [advanceSummary] = await orderPayments(db, organizationId, [handed]);
+  assert.equal(advanceSummary.status, "partially_paid");
+  assert.equal(advanceSummary.advance.toString(), "400");
+  assert.equal(advanceSummary.due.toString(), "800");
   assert.equal(handed.status, "handed_over");
   const [collections] = await sellerCollections(db, administrator, salesperson.id);
   assert.equal(Number(collections.advances), 400);
@@ -452,6 +465,10 @@ export async function lifecycle(db) {
         code: randomUUID(),
       });
       assert.equal(paid.status, "handed_over");
+      const [early] = await orderPayments(tx, organizationId, [paid]);
+      assert.equal(early.status, "paid_in_full");
+      assert.equal(early.advance.toString(), "400");
+      assert.equal(early.received.toString(), "1200");
       assert.equal((await balance(tx, bill)).due.toString(), "0");
       for (const project of assignedProjects) {
         const active = await apply(project, operations, "active");

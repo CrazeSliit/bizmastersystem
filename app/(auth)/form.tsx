@@ -6,6 +6,7 @@ import QRCode from "qrcode";
 
 const labels: Record<string, string> = {
   login: "Sign in",
+  "first-login": "Set your own password",
   "activate-account": "Activate account",
   "forgot-password": "Reset your password",
   "reset-password": "Set a new password",
@@ -39,7 +40,8 @@ export function AccessForm({ mode, enroll }: { mode: string; enroll: boolean }) 
     forgot = mode === "forgot-password",
     mfa = mode === "mfa",
     setup = mfa && enroll && !factor;
-  const change = mode === "activate-account" || mode === "reset-password";
+  const first = mode === "first-login";
+  const change = first || mode === "activate-account" || mode === "reset-password";
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
@@ -52,13 +54,23 @@ export function AccessForm({ mode, enroll }: { mode: string; enroll: boolean }) 
     try {
       if (change && password !== data.get("confirm")) throw new Error("The passwords must match.");
       if (login) {
-        const result = await post("/api/auth/sign-in/email", { email, password, rememberMe: false });
+        const result = await post("/api/auth/sign-in/email", {
+          email,
+          password,
+          rememberMe: false,
+        });
         location.replace(result.twoFactorRedirect ? "/mfa" : "/dashboard");
         return;
       }
       if (forgot) {
         await post("/api/auth/request-password-reset", { email });
         setDone("If your account is active, check your email for a reset link.");
+      } else if (first) {
+        const result = await post("/api/auth/first-password", { password });
+        if (result.reused)
+          throw new Error("Choose a password different from your temporary password.");
+        location.replace("/dashboard");
+        return;
       } else if (change) {
         if (!token) throw new Error("Open the full link from your invitation or reset email.");
         if (mode === "activate-account") await post("/api/activate", { token, password });
@@ -106,15 +118,17 @@ export function AccessForm({ mode, enroll }: { mode: string; enroll: boolean }) 
           ? "Use your work email to access your workspace."
           : forgot
             ? "Enter your work email to request a reset link."
-            : change
-              ? "Choose a password with at least 12 characters."
-              : setup
-                ? "Confirm your password to set up an authenticator."
-                : factor
-                  ? "Scan this code with your authenticator and save your recovery codes."
-                  : recovery
-                    ? "Enter a single-use recovery code."
-                    : "Enter the six-digit code from your authenticator."}
+            : first
+              ? "Replace your temporary password with a new one of at least 12 characters."
+              : change
+                ? "Choose a password with at least 12 characters."
+                : setup
+                  ? "Confirm your password to set up an authenticator."
+                  : factor
+                    ? "Scan this code with your authenticator and save your recovery codes."
+                    : recovery
+                      ? "Enter a single-use recovery code."
+                      : "Enter the six-digit code from your authenticator."}
       </p>
       <form onSubmit={submit} className="stack">
         {(login || forgot) && (
@@ -218,7 +232,20 @@ export function AccessForm({ mode, enroll }: { mode: string; enroll: boolean }) 
             {recovery ? "Use authenticator" : "Use a recovery code"}
           </button>
         )}
-        {!login && <Link href="/login">Back to sign in</Link>}
+        {first ? (
+          <button
+            type="button"
+            className="link"
+            onClick={async () => {
+              await post("/api/auth/sign-out", {});
+              location.replace("/login");
+            }}
+          >
+            Sign out
+          </button>
+        ) : (
+          !login && <Link href="/login">Back to sign in</Link>
+        )}
       </form>
     </>
   );

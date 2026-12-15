@@ -3,6 +3,72 @@ import type { Tx } from "./identity.ts";
 import { Amount, decimal } from "./pricing.ts";
 import { check } from "./admin.ts";
 
+// Use only the orders already returned by the caller's scoped, paginated list.
+export async function orderPayments(tx: Tx, organizationId: string, orders: WorkRecord[]) {
+  const asOf = new Date();
+  const invoices = orders.length
+    ? await tx.workRecord.findMany({
+        where: {
+          organizationId,
+          kind: "invoices",
+          status: "issued",
+          sourceId: { in: orders.map((order) => order.id) },
+        },
+        select: {
+          sourceId: true,
+          allocations: {
+            where: { effectiveAt: { lte: asOf } },
+            select: { amount: true, payment: { select: { number: true } } },
+          },
+          children: {
+            where: { kind: "credit-notes", status: "issued", effectiveAt: { lte: asOf } },
+            select: { amount: true },
+          },
+        },
+      })
+    : [];
+  const totals = new Map(
+    orders.map((order) => [
+      order.id,
+      {
+        receipt: (order.fields as Record<string, string>).advanceReceipt,
+        advance: new Amount(0),
+        received: new Amount(0),
+        credits: new Amount(0),
+      },
+    ]),
+  );
+  for (const invoice of invoices) {
+    const sum = totals.get(invoice.sourceId!)!;
+    for (const event of invoice.allocations) {
+      // Allocation events include negative entries for reversed receipts.
+      const amount = event.amount.toString();
+      sum.received = sum.received.plus(amount);
+      if (event.payment.number === sum.receipt) sum.advance = sum.advance.plus(amount);
+    }
+    for (const credit of invoice.children)
+      sum.credits = sum.credits.plus(credit.amount?.toString() ?? 0);
+  }
+  return orders.map((order) => {
+    const { advance, received, credits } = totals.get(order.id)!;
+    const total = new Amount(order.amount?.toString() ?? 0);
+    const due = Amount.max(0, total.minus(received).minus(credits));
+    const status =
+      order.status === "cancelled"
+        ? "cancelled"
+        : !total.gt(0)
+          ? "no_payment_due"
+          : received.gte(total)
+            ? "paid_in_full"
+            : due.isZero()
+              ? "settled_with_credit"
+              : received.gt(0)
+                ? "partially_paid"
+                : "unpaid";
+    return { advance, received, due: status === "cancelled" ? null : due, status };
+  });
+}
+
 export async function billable(tx: Tx, source: Pick<WorkRecord, "id" | "organizationId">) {
   const { id: documentId, organizationId } = source;
   const lines = await tx.documentLine.findMany({
@@ -11,7 +77,10 @@ export async function billable(tx: Tx, source: Pick<WorkRecord, "id" | "organiza
   });
   const previous = await tx.documentLine.groupBy({
     by: ["position"],
-    where: { organizationId, document: { sourceId: documentId, kind: "invoices", status: "issued" } },
+    where: {
+      organizationId,
+      document: { sourceId: documentId, kind: "invoices", status: "issued" },
+    },
     _sum: { quantity: true, discount: true, allocated: true, net: true, tax: true },
   });
   return lines.map((line) => {

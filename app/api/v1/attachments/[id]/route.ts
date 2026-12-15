@@ -5,7 +5,7 @@ import { z } from "zod";
 export async function GET(_request: Request, { params }: RouteContext<"/api/v1/attachments/[id]">) {
   const context = await currentMember();
   const { id } = await params;
-  if (!context || context.needsMfa || !z.uuid().safeParse(id).success)
+  if (!context || context.member.mustChangePassword || context.needsMfa || !z.uuid().safeParse(id).success)
     return new Response(null, { status: 404 });
   const file = await getDb().attachment.findFirst({
     where: { id, organizationId: context.member.organizationId, record: visible(context.member) },
