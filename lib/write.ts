@@ -15,7 +15,8 @@ import { collaborate } from "@/lib/collaboration";
 export async function writeRequest(signedIn: Member, form: FormData) {
   const db = getDb();
   const key = z.uuid().parse(form.get("request"));
-  const entries = Array.from(form).filter(([name]) => !name.startsWith("$ACTION"));
+  // Never persist a fast digest of a temporary password in the request log.
+  const entries = Array.from(form).filter(([name]) => !name.startsWith("$ACTION") && name !== "temporaryPassword");
   entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const digest = createHash("sha256").update(JSON.stringify(entries));
   const file = form.get("attachment");

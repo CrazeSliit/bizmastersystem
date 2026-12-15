@@ -1,3 +1,5 @@
+import { CollectionProgress } from "./collection-progress";
+import { targetProgress } from "@/lib/performance";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Temporal } from "@js-temporal/polyfill";
@@ -35,6 +37,8 @@ import { Document, ExtraFields, ProjectTasks, OrderPayment, DeliveryPlan } from 
 import { divisions } from "@/lib/operations";
 import { Conversation } from "./conversation";
 import { money } from "@/lib/pricing";
+import { dateRange } from "@/lib/metrics";
+import { SellerFilter } from "./seller-filter";
 import { availableTransitions, catalogItem } from "@/lib/catalog";
 
 const label = (s: string) => s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
@@ -360,7 +364,7 @@ function Transition({ member, row, next }: { member: Member; row: WorkRecord; ne
 async function Detail({ member, kind, row }: { member: Member; kind: string; row: WorkRecord }) {
   const db = getDb();
   const mod = modules[kind];
-  const values = row.fields as Values;
+  const values: Values = { ...(row.fields as Values), ...(kind === "targets" ? await targetProgress(db, member, row) : {}) };
   const links = await db.workRecord.findMany({
     where: {
       AND: [
@@ -704,6 +708,21 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
   const followups = kind === "followups" ? await followupTabs(member, query, dueAt) : null;
   const params = followups ? { ...query, section: followups.current.key } : query;
   const base = filters({ member, kind, params });
+  const adminQuotes = kind === "quotes" && orgAccess(member, "quotes.view") && orgAccess(member, "users.view");
+  const creators = adminQuotes ? await db.user.findMany({
+    where: { organizationId: member.organizationId },
+    select: { id: true, displayName: true, normalizedEmail: true },
+    orderBy: { displayName: "asc" },
+  }) : [];
+  const quoteDates = adminQuotes && (params.from || params.to)
+    ? dateRange(zone, "custom", params.from || params.to, params.to || params.from) : undefined;
+  if (adminQuotes && params.seller) {
+    base.createdBy = creators.find(person => person.id === params.seller)?.id ?? { in: [] };
+  }
+  if (quoteDates) base.createdAt = quoteDates.error ? quoteDates.window : {
+    gte: params.from ? quoteDates.window.gte : undefined,
+    lt: params.to ? quoteDates.window.lt : undefined,
+  };
   const where: Prisma.WorkRecordWhereInput = followups
     ? { AND: [base, scheduledSection(followups.current)] }
     : base;
@@ -729,13 +748,14 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
     db.workRecord.count({ where }),
     db.workRecord.findMany({
       where,
-      include: { owner: { select: { displayName: true } } },
+      include: { owner: { select: { displayName: true } }, creator: adminQuotes ? { select: { displayName: true } } : false },
       take: pageSize(params),
       skip: skip(params),
       orderBy: [sort, { id: "asc" }],
     }),
     db.workRecord.groupBy({ by: ["status"], where, _count: true, _sum: { amount: true } }),
   ]);
+  const progress = kind === "targets" ? await Promise.all(rows.map(row => targetProgress(db,member,row))) : [];
   const sourceIds =
     kind === "followups" ? rows.flatMap((row) => (row.sourceId ? [row.sourceId] : [])) : [];
   const sources = sourceIds.length
@@ -789,6 +809,7 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
           </Link>
         )}
       </Heading>
+      <CollectionProgress member={member} kind={kind} />
       {kind === "customers" && params.imported && (
         <p className="notice">
           Imported {params.imported} customers. Skipped {params.skipped} duplicates.
@@ -824,11 +845,16 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
       )}
       <Card title={kind === "followups" && !calendar ? "Scheduled follow-ups" : undefined}>
         <Filter
-          key={followups?.current.key}
+          key={adminQuotes ? JSON.stringify(params) : followups?.current.key}
           params={params}
           clearHref={followups ? "?section=" + followups.current.key : undefined}
         >
           {followups && <input type="hidden" name="section" value={followups.current.key} />}
+          {adminQuotes && <>
+            <SellerFilter people={creators} initialId={params.seller} label="Created by" />
+            <label>From<input type="date" name="from" defaultValue={params.from} /></label>
+            <label>To<input type="date" name="to" defaultValue={params.to} /></label>
+          </>}
           {kind === "projects" && (
             <select name="division" aria-label="Operations team" defaultValue={params.division}>
               <option value="">All Operations teams</option>
@@ -869,6 +895,7 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
             </label>
           )}
         </Filter>
+        {quoteDates?.error && <p role="alert" className="error">{quoteDates.error}</p>}
         {board ? (
           <div className="board">
             {statuses.map((s) => (
@@ -903,12 +930,15 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
                 "Record",
                 "Status",
                 ...(kind === "followups" ? ["Related stage"] : []),
+                ...(adminQuotes ? ["Customer", "Created by"] : []),
                 "Owner",
                 ...(mod.money ? ["Value"] : []),
+                ...(kind === "targets" ? ["Actual", "Attainment"] : []),
                 "Due",
                 "Created",
+                ...(adminQuotes ? ["Document"] : []),
               ]}
-              rows={rows.map((r) => [
+              rows={rows.map((r, index) => [
                 <RecordLink key={r.id} row={r} />,
                 <Badge
                   key={r.id}
@@ -929,10 +959,13 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
                         )),
                     ]
                   : []),
+                ...(adminQuotes ? [(r.fields as Values).customer || "—", r.creator.displayName] : []),
                 r.owner.displayName,
                 ...(mod.money ? [money(r.amount)] : []),
+                ...(kind === "targets" ? [money(progress[index].actual), progress[index].attainment] : []),
                 date(r.dueAt, zone),
                 date(r.createdAt, zone),
+                ...(adminQuotes ? [<Link key={r.id} href={recordPath(kind, r.id) + "/preview"}>Preview</Link>] : []),
               ])}
             />
           </>

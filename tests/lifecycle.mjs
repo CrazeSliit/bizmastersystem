@@ -10,6 +10,7 @@ import { scope } from "../lib/records.ts";
 import { Temporal } from "@js-temporal/polyfill";
 import { activeMember } from "../lib/member.ts";
 import { orgAccess, can } from "../lib/permissions.ts";
+import { sellerCollections, targetProgress } from "../lib/performance.ts";
 import { stageSuggestions, followupSections, scheduledSection } from "../lib/followups.ts";
 
 export async function lifecycle(db) {
@@ -396,6 +397,17 @@ export async function lifecycle(db) {
   );
   const handed = await move(delivery, "advance_received", receipt, salesperson);
   assert.equal(handed.status, "handed_over");
+  const [collections] = await sellerCollections(db, administrator, salesperson.id);
+  assert.equal(Number(collections.advances), 400);
+  assert.equal(Number(collections.collected), 400 + Number(collections.other));
+  assert.equal(Number(collections.ready), 0);
+  assert.deepEqual(await sellerCollections(db, salesperson), []);
+  const liveTarget = await move(await save("targets", {
+    metric: "payments", start: today.toString(), due, ownerId: salesperson.id, amount: "10000",
+  }), "published");
+  const progress = await targetProgress(db, administrator, liveTarget);
+  assert.equal(Number(progress.actual), Number(collections.collected));
+  assert.equal(progress.attainment, (Number(collections.collected) / 100).toFixed(2) + "%");
   await assert.rejects(move(delivery, "advance_received", receipt, salesperson));
   const linked = (kind) => db.workRecord.findFirstOrThrow({ where: { kind, sourceId: delivery.id } });
   const bill = await linked("invoices");

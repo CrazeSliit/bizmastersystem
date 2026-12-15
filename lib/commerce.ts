@@ -1,3 +1,4 @@
+import { targetProgress } from "./performance.ts";
 import "server-only";
 import { createHash } from "node:crypto";
 import { Temporal } from "@js-temporal/polyfill";
@@ -1041,34 +1042,7 @@ export async function commercialWrite(ctx: Context, form: FormData) {
   if (kind === "targets" && next === "locked") {
     check(f.due <= today, "Wait for the target period to finish.");
     check(orgAccess(member, f.metric + ".view"), "You need access to verify this metric.");
-    const effectiveAt = { gte: localTime(f.start, organization.timezone), lt: row.dueAt! };
-    const ownerId = row.ownerId;
-    if (f.metric === "payments") {
-      const metric = await tx.allocationEvent.aggregate({
-        where: { organizationId, payment: { ownerId }, effectiveAt },
-        _sum: { amount: true },
-      });
-      f.actual = metric._sum.amount?.toString() || "0";
-    } else {
-      const metric = await tx.documentLine.aggregate({
-        where: {
-          organizationId,
-          document: {
-            kind: f.metric,
-            ownerId,
-            status: {
-              in: f.metric === "orders" ? ["confirmed", "completed", "handed_over"] : ["issued"],
-            },
-            effectiveAt,
-          },
-        },
-        _sum: { net: true },
-      });
-      f.actual = metric._sum.net?.toString() || "0";
-    }
-    f.attainment = toMoney(row).gt(0)
-      ? new Amount(f.actual).div(toMoney(row)).mul(100).toFixed(2) + "%"
-      : "N/A";
+    Object.assign(f, await targetProgress(tx, member, row));
   }
   if (next === "acknowledged")
     check(row.ownerId === member.id, "Only the employee may acknowledge this review.");

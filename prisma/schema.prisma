@@ -154,6 +154,7 @@ model User {
   locale                     String               @default("en-LK")
   timezone                   String?
   mfaRequired                Boolean              @default(false) @map("mfa_required")
+  mustChangePassword         Boolean              @default(false) @map("must_change_password")
   organization               Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   primaryBranch              Branch?              @relation("PrimaryBranch", fields: [organizationId, primaryBranchId], references: [organizationId, id], onDelete: Restrict, onUpdate: Restrict)
   managedBranches            Branch[]             @relation("BranchManager")

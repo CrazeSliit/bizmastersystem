@@ -2,7 +2,8 @@ import "server-only";
 import { currentGrant } from "./member.ts";
 import { z } from "zod";
 import { invite, staff, type Tx } from "./identity.ts";
-import { canGrantCustomPermission, orgAccess, type Member } from "./permissions.ts";
+import { canGrantCustomPermission, isOrgAdmin, orgAccess, type Member } from "./permissions.ts";
+import { hashPassword } from "better-auth/crypto";
 import { operationsTeams } from "./operations.ts";
 import { randomUUID } from "node:crypto";
 
@@ -113,20 +114,48 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
       if (id) await tx.team.update({ where: { ...where, id }, data: { ...team, updatedBy: actorId } });
       else await tx.team.create({ data: { ...team, ...data } });
     }
-  } else if (action === "users.invite") {
+  } else if (action === "users.invite" || action === "users.create") {
     check(orgAccess(member, "users.create"), "Access denied.");
     const details = staff.parse(input);
+    const branchId = uuid.parse(input.branchId);
+    await tx.branch.findFirstOrThrow({where: {id: branchId, organizationId, status: "active", archivedAt: null}});
+    const temporary = action === "users.create";
+    if (temporary || input.initialRole)
+      check(isOrgAdmin(member) && orgAccess(member,"roles.update"), "Only an organization administrator can provision staff.");
+    const role = input.initialRole ? await tx.role.findFirstOrThrow({
+      where: { organizationId, name: z.enum(["System administrator","Salesperson"]).parse(input.initialRole),
+        isSystem: true, status: "active", archivedAt: null },
+    }) : null;
+    const subject = temporary ? randomUUID() : null;
+    if (subject) {
+      const password = z.string().min(12).max(128).parse(input.temporaryPassword);
+      check(password.trim().length >= 12, "Use at least 12 characters.");
+      await tx.identity.create({data:{
+        id: subject, name: details.name, email: details.email,
+        accounts: {create: {id:randomUUID(), providerId:"credential", accountId:subject, password: await hashPassword(password)}},
+      }});
+    }
     const user = await tx.user.create({
       data: {
         ...data,
         displayName: details.name,
         normalizedEmail: details.email,
         employeeCode: input.code ? text.parse(input.code) : null,
-        primaryBranchId: uuid.parse(input.branchId),
+        primaryBranchId: branchId,
+        authSubject: subject,
+        status: temporary ? "active" : "invited",
+        mustChangePassword: temporary,
         mfaRequired: true,
       },
     });
-    await invite(tx, user, actorId);
+    if (role) {
+      const grant = await tx.userRoleAssignment.create({
+        data: {...data, userId:user.id, roleId:role.id, scopeType:"org"},
+      });
+      await tx.auditEvent.create({data:{...audit,action:"users.grant",targetUserRoleAssignmentId:grant.id}});
+    }
+    if (temporary) await tx.auditEvent.create({data:{...audit,targetUserId:user.id}});
+    else await invite(tx, user, actorId);
     return "/admin/users/" + user.id;
   } else if (action.startsWith("users.") && id) {
     check(orgAccess(member, "users.update"), "Access denied.");
@@ -175,7 +204,9 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
         include: { permissions: true },
       });
       check(
-        role.permissions.every((p) => orgAccess(member, p.permissionKey)),
+        role.isSystem && ["System administrator","Salesperson"].includes(role.name)
+          ? isOrgAdmin(member)
+          : role.permissions.every((p) => orgAccess(member, p.permissionKey)),
         "You may grant only permissions you hold.",
       );
       const scopeType = z.enum(["org", "branch", "team", "own", "assigned"]).parse(input.scope);

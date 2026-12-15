@@ -6,7 +6,15 @@ import { Search } from "lucide-react";
 type Seller = { id: string; displayName: string; normalizedEmail: string };
 const all = { id: "", displayName: "All staff", normalizedEmail: "" };
 
-export function SellerFilter({ people, initialId }: { people: Seller[]; initialId?: string }) {
+export function SellerFilter({
+  people,
+  initialId,
+  label = "Salesperson",
+}: {
+  people: Seller[];
+  initialId?: string;
+  label?: string;
+}) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState(people.find((p) => p.id === initialId) ?? all);
@@ -28,7 +36,7 @@ export function SellerFilter({ people, initialId }: { people: Seller[]; initialI
 
   return (
     <div className="seller-filter">
-      <label htmlFor={id}>Salesperson</label>
+      <label htmlFor={id}>{label}</label>
       <input type="hidden" name="seller" value={current?.id ?? ""} />
       <div className="seller-input">
         <Search size={16} aria-hidden="true" />

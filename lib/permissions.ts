@@ -1,5 +1,9 @@
 import type { Member } from "./member.ts";
 export type { Member };
+export function isOrgAdmin(member: Member) {
+  return member.assignments.some(a =>
+    a.scopeType === "org" && a.role.isSystem && a.role.name === "System administrator");
+}
 export function isSalesperson(member: Member) {
   return (
     member.assignments.length > 0 &&

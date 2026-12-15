@@ -1,3 +1,4 @@
+import { periodReceivables } from "@/lib/metrics";
 import { cashSeries, StatusRing, Trend } from "./charts";
 import { SellerFilter } from "./seller-filter";
 import Link from "next/link";
@@ -95,12 +96,14 @@ export async function AdminDashboard({ member, params }: { member: Member; param
   });
   const ownerId = people.find((p) => p.id === params.seller)?.id;
   const selected = people.filter((p) => !ownerId || p.id === ownerId);
-  const invoice = {
-    ...scope(member, "invoices"),
-    status: "issued",
-    // Invoices may be created by Finance. Attribute them to the order or renewal owner.
-    ...(ownerId ? { source: { ownerId, organizationId } } : {}),
-  };
+  const quoteWhere = { ...scope(member, "quotes"), createdBy: ownerId, createdAt: window };
+  const quoteList = (seller?: string) =>
+    "/quotes?" +
+    new URLSearchParams({
+      from: filters.range.start,
+      to: filters.range.end,
+      ...(seller ? { seller } : {}),
+    });
   const history = {
     organizationId,
     actorId: ownerId,
@@ -121,11 +124,11 @@ export async function AdminDashboard({ member, params }: { member: Member; param
   };
   const now = new Date();
   const [
-    counts,
+    ownedCounts,
+    quoteCounts,
+    quotes,
     series,
-    billed,
-    paid,
-    credits,
+    { gross, receipts, adjustments, due },
     followups,
     events,
     total,
@@ -138,27 +141,35 @@ export async function AdminDashboard({ member, params }: { member: Member; param
       where: {
         organizationId,
         ownerId,
-        kind: { in: [...stages, "followups", "activities"] },
+        kind: { in: [...stages.filter((k) => k !== "quotes"), "followups", "activities"] },
         createdAt: window,
       },
       _count: true,
       _sum: { amount: true },
     }),
-    cashSeries(organizationId, timezone, ownerId, filters.range),
-    db.workRecord.aggregate({ where: invoice, _sum: { amount: true } }),
-    db.allocationEvent.aggregate({
-      where: { organizationId, invoice, effectiveAt: { lte: now } },
+    db.workRecord.groupBy({
+      by: ["createdBy", "status"],
+      where: quoteWhere,
+      _count: true,
       _sum: { amount: true },
     }),
-    db.workRecord.aggregate({
-      where: {
-        ...scope(member, "credit-notes"),
-        source: invoice,
-        status: "issued",
-        effectiveAt: { lte: now },
+    db.workRecord.findMany({
+      where: quoteWhere,
+      select: {
+        id: true,
+        number: true,
+        title: true,
+        status: true,
+        fields: true,
+        amount: true,
+        createdAt: true,
+        creator: { select: { displayName: true } },
       },
-      _sum: { amount: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 5,
     }),
+    cashSeries(organizationId, timezone, ownerId, filters.range),
+    periodReceivables(member, window, ownerId),
     db.workRecord.findMany({
       where: {
         ...scope(member, "followups"),
@@ -193,22 +204,36 @@ export async function AdminDashboard({ member, params }: { member: Member; param
     db.recordEvent.count({ where: history }),
     db.workRecord.groupBy({
       by: ["status"],
-      where: { ...scope(member, "leads"), ownerId, status: { in: filters.statuses } },
+      where: {
+        ...scope(member, "leads"),
+        ownerId,
+        createdAt: window,
+        status: { in: filters.statuses },
+      },
       _count: true,
     }),
     db.user.count({ where: { organizationId, status: "active" } }),
     db.workRecord.groupBy({
       by: ["status"],
-      where: { ...scope(member, "commissions"), ownerId, status: { not: "rejected" } },
+      where: {
+        ...scope(member, "commissions"),
+        ownerId,
+        createdAt: window,
+        status: { not: "rejected" },
+      },
       _sum: { amount: true },
     }),
   ]);
+  const counts = [
+    ...ownedCounts,
+    ...quoteCounts.map((g) => ({
+      ...g,
+      ownerId: g.createdBy,
+      kind: "quotes",
+    })),
+  ];
   const count = (kind: string, id?: string) =>
     counts.reduce((n, g) => (g.kind === kind && (!id || id === g.ownerId) ? n + g._count : n), 0);
-  const gross = new Amount(String(billed._sum.amount ?? 0));
-  const receipts = new Amount(String(paid._sum.amount ?? 0));
-  const adjustments = new Amount(String(credits._sum.amount ?? 0));
-  const due = gross.minus(receipts).minus(adjustments);
   const orderTotals = selected
     .map((p) => ({
       ...p,
@@ -239,7 +264,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
       value: money(series.collected),
       icon: Banknote,
     },
-    { label: "Outstanding today", value: money(due), icon: ReceiptText },
+    { label: "Outstanding on period sales", value: money(due), icon: ReceiptText },
   ];
   return (
     <>
@@ -278,12 +303,15 @@ export async function AdminDashboard({ member, params }: { member: Member; param
             rows={[...stages, "followups", "activities"].map((kind) => ({
               label: modules[kind].label,
               value: count(kind),
-              href: recordPath(kind),
+              href: kind === "quotes" ? quoteList(ownerId) : recordPath(kind),
             }))}
           />
         </Card>
         <Card title="Accounts receivable">
-          <small>All issued invoices through today, including earlier periods</small>
+          <small>
+            Sales booked and renewals invoiced in the selected period, less payments and credits
+            through today.
+          </small>
           <Bars
             rows={[
               ["Invoiced", gross],
@@ -310,9 +338,40 @@ export async function AdminDashboard({ member, params }: { member: Member; param
         <StatusRing kind="quotes" groups={grouped("quotes")} />
         <StatusRing kind="orders" groups={grouped("orders")} />
       </div>
+      <Card title="Recent quotations">
+        <div className="between">
+          <small>Latest five quotations created in the selected period, including drafts.</small>
+          <Link href={quoteList(ownerId)}>View all matching quotations ({count("quotes")})</Link>
+        </div>
+        <Table
+          columns={[
+            "Quotation",
+            "Customer",
+            "Created by",
+            "Status",
+            "Total",
+            "Created",
+            "Document",
+          ]}
+          rows={quotes.map((q) => [
+            <Link key={q.id} href={recordPath("quotes", q.id)}>
+              {q.number} · {q.title}
+            </Link>,
+            (q.fields as Record<string, string>).customer || "—",
+            q.creator.displayName,
+            <Badge key={q.id} status={displayStage("quotes", q.status)} />,
+            money(q.amount),
+            date(q.createdAt, timezone),
+            <Link key={q.id} href={recordPath("quotes", q.id) + "/preview"}>
+              Preview
+            </Link>,
+          ])}
+        />
+      </Card>
       <Card title="Salesperson performance">
         <small>
-          New records by current owner. Order totals include tax and exclude cancellations.
+          Quotes are counted by creator. Other records use the current owner. Order totals include
+          tax and exclude cancellations.
         </small>
         {orderTotals.length > 0 && (
           <Bars
@@ -339,13 +398,21 @@ export async function AdminDashboard({ member, params }: { member: Member; param
             <Link key={p.id} href={p.href}>
               {p.displayName}
             </Link>,
-            ...[...stages, "followups"].map((k) => count(k, p.id)),
+            ...[...stages, "followups"].map((k) =>
+              k === "quotes" ? (
+                <Link key={k} href={quoteList(p.id)}>
+                  {count(k, p.id)}
+                </Link>
+              ) : (
+                count(k, p.id)
+              ),
+            ),
             money(p.amount),
           ])}
         />
       </Card>
       <div className="grid2">
-        <Card title="Current sales stages">
+        <Card title="Stages of leads created in this period">
           <Bars
             rows={filters.statuses.map((status) => ({
               label: status[0].toUpperCase() + status.slice(1),
@@ -371,7 +438,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
           <Link href="/followups">View follow-ups</Link>
         </Card>
       </div>
-      <Card title="Commission balances">
+      <Card title="Commissions created in this period">
         <div className="row">
           {["eligible", "pending_approval", "approved", "allocated_to_batch", "paid"].map(
             (status) => (

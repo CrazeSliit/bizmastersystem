@@ -110,7 +110,7 @@ export function DashboardFilters({
         </p>
       )}
       <small>
-        Showing {start} to {end}.{showLeads && " Sales stages show current leads."}
+        Showing {start} to {end}.{showLeads && " Sales stages show leads created in this period."}
         {showTasks && " Due dates filter open follow-ups."}
       </small>
     </>

@@ -273,6 +273,31 @@ try {
   const file = await page.request.get(origin + link);
   assert.equal(file.headers()["content-type"], "image/webp");
   await lifecycle(db);
+  for (const path of ["commissions", "commissions/payouts", "performance", "performance/targets", "performance/evaluations"]) {
+    await page.goto(origin + "/" + path);
+    const summary = page.locator("section").filter({
+      has: page.getByRole("heading", { name: "Payments received by salesperson" }),
+    });
+    await summary.getByText("sales-one", { exact: true }).waitFor();
+    assert(await summary.getByText("LKR 400.00", { exact: true }).count() > 0);
+  }
+  console.log("Advance appears across all five performance pages");
+  // An old order invoiced today must not inflate today's outstanding sales.
+  const priorSale = await db.workRecord.findFirstOrThrow({
+    where: { kind: "orders", owner: { displayName: "sales-one" } },
+    select: { organizationId: true, ownerId: true, branchId: true, createdBy: true, updatedBy: true },
+  });
+  const oldOrder = await db.workRecord.create({
+    data: { ...priorSale, kind: "orders", status: "confirmed", title: "Prior sale",
+      number: "SO-PRIOR", amount: "125000", effectiveAt: new Date("2024-02-28T10:00:00Z") },
+  });
+  await db.workRecord.create({
+    data: { ...priorSale, kind: "invoices", status: "issued", title: "Older sale invoiced today",
+      sourceId: oldOrder.id, number: "INV-PRIOR", amount: "125000", effectiveAt: new Date() },
+  });
+  await page.goto(origin + "/dashboard?period=custom&from=2024-02-28&to=2024-02-28&seller=" + priorSale.ownerId);
+  const outstanding = page.locator(".stats .metric").last().locator("strong");
+  assert.equal(await outstanding.textContent(), "LKR 125,000.00");
   await page.goto(origin + "/dashboard");
   await page.getByRole("heading", { name: "Accounts receivable" }).waitFor();
   const sellerSearch = page.getByRole("combobox", { name: "Salesperson", exact: true });
@@ -288,6 +313,23 @@ try {
   await history.locator("tbody tr").first().waitFor();
   const actors = await history.locator("tbody td:nth-child(2)").allTextContents();
   assert(actors.length > 0 && actors.every(name => name === "sales-one"));
+  const recentQuotes = page.locator("section").filter({
+    has: page.getByRole("heading", { name: "Recent quotations" }),
+  });
+  await recentQuotes.getByRole("link", { name: "Preview" }).first().waitFor();
+  const quotesPage = await browser.newPage({ storageState: await page.context().storageState() });
+  try {
+    const list = await recentQuotes.getByRole("link", { name: /View all matching/ }).getAttribute("href");
+    await quotesPage.goto(origin + list);
+    const authors = await quotesPage.locator("main tbody td:nth-child(4)").allTextContents();
+    assert(authors.length > 0 && authors.every(name => name === "sales-one"));
+    await quotesPage.getByRole("link", { name: "Preview" }).first().click();
+    await quotesPage.getByRole("article", { name: "Quotation" }).waitFor();
+    await quotesPage.getByRole("link", { name: "Back to quote" }).click();
+    await quotesPage.getByRole("link", { name: "Print preview" }).waitFor();
+  } finally {
+    await quotesPage.close();
+  }
   assert.equal(await page.locator(".monitor-bars").count(), 4);
   assert.equal(await page.locator(".status-ring").count(), 2);
   const bins = page.locator(".trend-bin");
@@ -312,6 +354,7 @@ try {
   await page.getByRole("button", { name: "Apply", exact: true }).click();
   await page.waitForURL(/period=custom.*due=overdue/);
   await page.getByText(/Showing 2024-02-29/).waitFor();
+  assert.equal(await outstanding.textContent(), "LKR 0.00");
   assert.equal(await page.locator(".monitor-bars").last().locator("strong").count(), 2);
   await page.locator('select[name="activity"]').selectOption("quotes");
   await page.locator('#history input[name="search"]').fill("QT-");
@@ -322,6 +365,9 @@ try {
   await page.waitForURL(url => url.pathname === "/dashboard" && !url.search);
   assert.equal(await page.locator('select[name="period"]').inputValue(), "month");
   await page.goto(origin + "/dashboard?period=today");
+  assert.equal(await outstanding.textContent(), "LKR 0.00");
+  const balances = page.locator("section").filter({has: page.getByRole("heading", { name: "Accounts receivable" })});
+  assert.equal(await balances.locator(".monitor-bars strong").last().textContent(), "LKR 0.00");
   await page.locator(".trend-bin").first().waitFor();
   assert.equal(await page.locator(".trend-bin").count(), 12);
   await page.setViewportSize({ width: 360, height: 780 });
@@ -379,7 +425,9 @@ try {
   });
   assert(longPdf.toString("latin1").match(/\/Type \/Page\b/g).length > 1);
   await page.emulateMedia({ media: "screen" });
-  const issued = await db.workRecord.findFirstOrThrow({ where: { kind: "invoices", status: "issued" } });
+  const issued = await db.workRecord.findFirstOrThrow({
+    where: { kind: "invoices", status: "issued", lines: { some: {} } },
+  });
   await page.goto(origin + "/invoices/" + issued.id + "/preview");
   await checkBrand(".letterhead", "Picture2.png");
   const letterhead = page.locator(".letterhead");

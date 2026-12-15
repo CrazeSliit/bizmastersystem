@@ -1,3 +1,5 @@
+import { CollectionProgress } from "./collection-progress";
+import { targetProgress } from "@/lib/performance";
 import { StatusRing } from "./charts";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -84,17 +86,19 @@ export async function Analytics({
       take: pageSize(params),
       orderBy: { createdAt: "desc" },
     });
+    const results = await Promise.all(targets.map(row => targetProgress(db,member,row)));
     return (
       <>
         <Heading title="Performance">
           <Link href="/performance/targets">Targets</Link>
           <Link href="/performance/evaluations">Evaluations</Link>
         </Heading>
-        <Card>
+        <CollectionProgress member={member} kind="performance" employee={id} />
+        <Card title="Target progress">
           <Table
             columns={["Employee", "Target", "Status", "Value", "Actual", "Attainment"]}
-            rows={targets.map((r) => {
-              const fields = r.fields as Record<string, string>;
+            rows={targets.map((r, index) => {
+              const fields = results[index];
               return [
                 <Link key={r.id} href={"/performance/employees/" + r.ownerId}>
                   {r.owner.displayName}
@@ -290,7 +294,11 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
   const pipeline = can(member, "leads.view")
     ? await db.workRecord.groupBy({
         by: ["status"],
-        where: { ...scope(member, "leads"), status: { in: filters.statuses } },
+        where: {
+          ...scope(member, "leads"),
+          createdAt: filters.range.window,
+          status: { in: filters.statuses },
+        },
         _count: true,
         _sum: { amount: true },
       })

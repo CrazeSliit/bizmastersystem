@@ -71,6 +71,59 @@ export function dateRange(timezone: string, key: string, from?: string, to?: str
   };
 }
 
+// Select sales by booking date, then deduct all payments and credits posted to date.
+export async function periodReceivables(
+  member: Member,
+  window: ReturnType<typeof dateRange>["window"],
+  ownerId?: string,
+) {
+  const db = getDb();
+  const { organizationId } = member;
+  const now = new Date();
+  const invoice = {
+    ...scope(member, "invoices"),
+    status: "issued",
+    AND: [
+      {
+        OR: [
+          {
+            source: {
+              organizationId,
+              ownerId,
+              kind: "orders",
+              effectiveAt: window,
+              status: { not: "cancelled" },
+            },
+          },
+          // Renewals have no order booking date. Count them when invoiced.
+          { source: { organizationId, ownerId, kind: "renewals" }, effectiveAt: window },
+        ],
+      },
+    ],
+  };
+  const [billed, paid, credits] = await Promise.all([
+    db.workRecord.aggregate({ where: invoice, _sum: { amount: true } }),
+    db.allocationEvent.aggregate({
+      where: { organizationId, invoice, effectiveAt: { lte: now } },
+      _sum: { amount: true },
+    }),
+    db.workRecord.aggregate({
+      where: {
+        organizationId,
+        kind: "credit-notes",
+        status: "issued",
+        source: invoice,
+        effectiveAt: { lte: now },
+      },
+      _sum: { amount: true },
+    }),
+  ]);
+  const gross = new Amount(String(billed._sum.amount ?? 0));
+  const receipts = new Amount(String(paid._sum.amount ?? 0));
+  const adjustments = new Amount(String(credits._sum.amount ?? 0));
+  return { gross, receipts, adjustments, due: gross.minus(receipts).minus(adjustments) };
+}
+
 export async function metrics(
   member: Member,
   period: string,
@@ -110,22 +163,11 @@ export async function metrics(
     });
   }
   if (can(member, "invoices.view")) {
-    const invoice = { ...scope(member, "invoices"), status: "issued" };
-    const [gross, allocations, credits] = await Promise.all([
-      db.workRecord.aggregate({ where: invoice, _sum: { amount: true } }),
-      db.allocationEvent.aggregate({ where: { invoice }, _sum: { amount: true } }),
-      db.workRecord.aggregate({
-        where: { kind: "credit-notes", status: "issued", source: invoice },
-        _sum: { amount: true },
-      }),
-    ]);
-    const due = new Amount(gross._sum.amount?.toString() || 0)
-      .minus(allocations._sum.amount?.toString() || 0)
-      .minus(credits._sum.amount?.toString() || 0);
+    const { due } = await periodReceivables(member, window);
     cards.push({
       name: "Receivables",
       value: money(due),
-      explanation: "All open balances today",
+      explanation: "Still due on sales in this period",
       href: href("invoices", "receivable-aging", true),
     });
   }
