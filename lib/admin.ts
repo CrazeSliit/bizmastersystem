@@ -10,7 +10,7 @@ import {
   type Member,
 } from "./permissions.ts";
 import { hashPassword } from "better-auth/crypto";
-import { operationsTeams } from "./operations.ts";
+import { divisions, operationsTeams } from "./operations.ts";
 import { randomUUID } from "node:crypto";
 
 export class InputError extends Error {}
@@ -137,28 +137,37 @@ export async function adminWrite(tx: Tx, member: Member, form: FormData) {
         isOrgAdmin(member) && orgAccess(member, "roles.update"),
         "Only an organization administrator can provision staff.",
       );
-    const role =
-      input.initialRole && input.initialRole !== "later"
-        ? await tx.role.findFirstOrThrow({
-            where: {
-              organizationId,
-              id: uuid.parse(input.initialRole),
-              status: "active",
-              archivedAt: null,
-            },
-            include: { permissions: true },
-          })
-        : null;
-    if (role) check(canAssignRole(member, role), "You cannot assign this role.");
-    const needsTeam = role?.isSystem && role.name === "Project officer";
-    const teamId = needsTeam ? uuid.parse(input.teamId) : null;
-    if (teamId)
+    const choice = input.initialRole;
+    const division = divisions.find((name) => name === choice);
+    if (temporary || (isOrgAdmin(member) && orgAccess(member, "roles.update")))
+      check(choice, "Choose a role.");
+    if (choice)
       check(
-        await tx.team.findFirst({
-          where: { id: teamId, organizationId, branchId, status: "active", archivedAt: null },
-        }),
-        "Choose an active team in the selected branch.",
+        division || choice === "Salesperson" || choice === "System administrator",
+        "You cannot assign this role.",
       );
+    const role = choice
+      ? await tx.role.findFirstOrThrow({
+          where: {
+            organizationId,
+            isSystem: true,
+            name: division ? "Project officer" : String(choice),
+            status: "active",
+            archivedAt: null,
+          },
+          include: { permissions: true },
+        })
+      : null;
+    // Only new staff in a named operations team can receive this scoped grant.
+    const team = division
+      ? await tx.team.findFirst({
+          where: { organizationId, branchId, name: division, status: "active", archivedAt: null },
+          select: { id: true },
+        })
+      : null;
+    check(!division || team, "Choose an active team in the selected branch.");
+    const teamId = team?.id ?? null;
+    if (role && !teamId) check(canAssignRole(member, role), "You cannot assign this role.");
     const subject = temporary ? randomUUID() : null;
     if (subject) {
       const password = z.string().min(12).max(128).parse(input.temporaryPassword);

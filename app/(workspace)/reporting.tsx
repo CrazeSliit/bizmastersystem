@@ -1,4 +1,5 @@
 import { CollectionProgress } from "./collection-progress";
+import { Breakdown, InvoiceSplit } from "./finance";
 import { targetProgress } from "@/lib/performance";
 import { StatusRing } from "./charts";
 import Link from "next/link";
@@ -162,7 +163,7 @@ export async function Analytics({
   if (!Object.hasOwn(reports, type)) notFound();
   if (!allowed(member, type)) redirect("/403");
   const args = new URLSearchParams();
-  for (const field of ["start", "end", "mine"]) if (params[field]) args.set(field, params[field]!);
+  for (const field of ["start", "issuedFrom", "end", "mine"]) if (params[field]) args.set(field, params[field]!);
   let result;
   try {
     result = await report(member, type, params);
@@ -171,7 +172,7 @@ export async function Analytics({
     return (
       <Card title="Check the reporting period">
         <p>{e instanceof InputError ? e.message : "Use valid dates."}</p>
-        <Link href={"/reports/" + type}>Reset dates</Link>
+        <Link href={base === "collections" ? "/collections" : "/reports/" + type}>Reset dates</Link>
       </Card>
     );
   }
@@ -184,7 +185,7 @@ export async function Analytics({
   }
   return (
     <>
-      <Heading title={title}>
+      <Heading title={base === "collections" ? "Collections" : title}>
         <Print />
         {allowed(member, type, "export") &&
           ["csv", "xlsx"].map((format) => (
@@ -198,7 +199,10 @@ export async function Analytics({
           ))}
       </Heading>
       <Card>
-        <form className="row no-print">
+        <form className="row no-print" key={JSON.stringify(params)}>
+          {type === "receivable-aging" && (
+            <label>Invoices issued from<input type="date" name="issuedFrom" defaultValue={params.issuedFrom} /></label>
+          )}
           {type !== "receivable-aging" && (
             <label>
               Start
@@ -220,12 +224,22 @@ export async function Analytics({
             My records
           </label>
           <button className="primary">Run report</button>
+          {type === "receivable-aging" && <Link href={base === "collections" ? "/collections" : "/reports/receivable-aging"}>Clear</Link>}
         </form>
+        {"summary" in result && result.summary && <>
+          <InvoiceSplit {...result.summary} />
+          <Breakdown title="Outstanding by days past due" items={
+            ["Current", "1–30", "31–60", "61–90", "90+"].map((bucket,i) => [
+              bucket, sumColumn(rows.filter(row=>row.cells[7]===bucket),5),
+              ["#0d9488","#4786df","#e99a24","#e07532","#db6372"][i]
+            ])
+          } />
+        </>}
         <p>
           {member.organization.timezone} · {rows.length} rows{" "}
           {type === "receivable-aging" && " · Outstanding LKR " + sumColumn(rows, 5)}
         </p>
-        <div className="bars">
+        {type !== "receivable-aging" && <div className="bars">
           {[...buckets].map(([key, n]) => (
             <div key={key}>
               <Badge status={key} />
@@ -233,7 +247,7 @@ export async function Analytics({
               <strong>{n}</strong>
             </div>
           ))}
-        </div>
+        </div>}
         <Table
           columns={columns}
           rows={data.map((r) =>

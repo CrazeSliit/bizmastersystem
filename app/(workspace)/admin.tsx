@@ -287,6 +287,14 @@ export async function Admin({
   const options = (items: { id: string; name: string }[]): [string, string][] =>
     items.map((v) => [v.id, v.name]);
   if (section === "users") {
+    const roleLabel = (a: {
+      role: { name: string; isSystem: boolean };
+      team: { name: string } | null;
+    }) => {
+      if (a.role.isSystem && a.role.name === "System administrator") return "Admin";
+      if (a.role.isSystem && a.role.name === "Project officer" && a.team) return a.team.name;
+      return a.role.name;
+    };
     const assignable = roles
       .filter((role) => canAssignRole(member, role))
       .sort((a, b) => a.name.localeCompare(b.name));
@@ -327,19 +335,17 @@ export async function Admin({
                     .map(({ id, name, branchId }) => ({ id, name, branchId }))}
                   roles={
                     provision
-                      ? assignable.map(({ id, name, isSystem }) => ({
-                          id,
-                          name,
-                          teamRequired: isSystem && name === "Project officer",
-                        }))
+                      ? roles
+                          .filter((r) => r.isSystem && r.status === "active" && !r.archivedAt)
+                          .map((r) => r.name)
                       : []
                   }
                 />
               </div>
               {provision && (
                 <p>
-                  Only roles you can grant are listed. Choose Assign later to set access on the
-                  staff profile.
+                  Tech Hub and Creative Forge give project access only within the selected team.
+                  Admin grants system administrator access.
                 </p>
               )}
               {temporary ? <TemporaryPassword /> : <p>Invitations expire in 24 hours.</p>}
@@ -353,7 +359,10 @@ export async function Admin({
         where: { ...where, id: item },
         include: {
           primaryBranch: true,
-          assignments: { where: currentGrant(), include: { role: true } },
+          assignments: {
+            where: currentGrant(),
+            include: { role: true, team: { select: { name: true } } },
+          },
           memberships: { where: { effectiveTo: null }, include: { team: true } },
         },
       });
@@ -399,7 +408,7 @@ export async function Admin({
               {user.assignments.map((a) => (
                 <div className="between" key={a.id}>
                   <p>
-                    {a.role.name} · {a.scopeType}
+                    {roleLabel(a)} · {a.scopeType}
                     {a.effectiveTo &&
                       " · Expires " + date(a.effectiveTo, member.organization.timezone)}
                   </p>
@@ -470,7 +479,10 @@ export async function Admin({
       ...list,
       include: {
         primaryBranch: true,
-        assignments: { where: currentGrant(), include: { role: true } },
+        assignments: {
+          where: currentGrant(),
+          include: { role: true, team: { select: { name: true } } },
+        },
       },
       orderBy: { displayName: "asc" },
     });
@@ -490,7 +502,7 @@ export async function Admin({
               </Link>,
               u.normalizedEmail,
               u.primaryBranch?.name,
-              u.assignments.map((a) => a.role.name).join(", "),
+              u.assignments.map(roleLabel).join(", "),
               <Badge
                 key={u.id}
                 status={

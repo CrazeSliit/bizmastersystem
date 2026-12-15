@@ -273,6 +273,29 @@ try {
   const file = await page.request.get(origin + link);
   assert.equal(file.headers()["content-type"], "image/webp");
   await lifecycle(db);
+  const advance = await db.workRecord.findFirstOrThrow({
+    where: { kind: "payments", amount: 400, status: "posted" },
+    include: { source: true },
+  });
+  await page.goto(origin + "/payments?period=today&method=cash&q=" + encodeURIComponent(advance.number));
+  const receipts = page.getByRole("region", {name:"Matching payments"});
+  await receipts.waitFor();
+  assert.equal(await receipts.locator("strong").first().textContent(), "LKR 400.00");
+  await page.getByLabel("Payment method", {exact:true}).selectOption("card");
+  await page.locator("form.filters button").click();
+  await page.waitForURL(/method=card/);
+  await receipts.getByText("LKR 0.00", {exact:true}).first().waitFor();
+  assert.equal(await receipts.locator("strong").first().textContent(), "LKR 0.00");
+  await page.goto(origin + "/invoices?q=" + encodeURIComponent(advance.source.number));
+  const invoices = page.getByRole("region", {name:/Issued invoices/});
+  await invoices.waitFor();
+  assert.deepEqual(await invoices.locator("strong").allTextContents(), ["LKR 1,200.00","LKR 0.00","LKR 0.00"]);
+  await page.goto(origin + "/credit-notes?status=approved");
+  await page.getByRole("region", {name:"Matching credit notes"}).getByText("LKR 20.00").waitFor();
+  await page.goto(origin + "/collections");
+  await page.getByRole("region", {name:"Outstanding by days past due"}).waitFor();
+  assert.equal(await invoices.locator("strong").last().textContent(), "LKR 0.00");
+  console.log("Finance filters, receipts, invoice balances, credit notes and aging passed");
   for (const path of ["commissions", "commissions/payouts", "performance", "performance/targets", "performance/evaluations"]) {
     await page.goto(origin + "/" + path);
     const summary = page.locator("section").filter({
@@ -513,7 +536,9 @@ try {
   const colleague = "new-admin@example.invalid";
   await page.locator('input[name="name"]').fill("Second Admin");
   await page.locator('input[name="email"]').fill(colleague);
-  await page.locator('select[name="initialRole"]').selectOption({label:"System administrator"});
+  const roleSelect = page.locator('select[name="initialRole"]');
+  assert.deepEqual(await roleSelect.locator("option").allTextContents(), ["Choose role", "Tech Hub", "Creative Forge", "Salesperson", "Admin"]);
+  await roleSelect.selectOption({label:"Admin"});
   await page.getByRole("button", { name: "Generate", exact: true }).click();
   const temporary = await page.locator('input[name="temporaryPassword"]').inputValue();
   assert(temporary.length >= 12);
@@ -526,8 +551,7 @@ try {
   await page.goto(origin + "/admin/users/new?mode=invite");
   await page.locator('input[name="name"]').fill("Team officer");
   await page.locator('input[name="email"]').fill("officer@example.invalid");
-  await page.locator('select[name="initialRole"]').selectOption({ label: "Project officer" });
-  await page.locator('select[name="teamId"]').selectOption({ label: "Tech Hub" });
+  await page.locator('select[name="initialRole"]').selectOption({ label: "Tech Hub" });
   await page.getByRole("button", { name: "Create invitation" }).click();
   await page.getByRole("heading", { name: "Team officer" }).waitFor();
   const officer = await db.user.findFirstOrThrow({

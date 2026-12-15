@@ -38,7 +38,9 @@ import { Document, ExtraFields, ProjectTasks, OrderPayment, DeliveryPlan } from 
 import { divisions } from "@/lib/operations";
 import { Conversation } from "./conversation";
 import { money } from "@/lib/pricing";
-import { dateRange } from "@/lib/metrics";
+import { dateRange, periods } from "@/lib/metrics";
+import { PeriodFields } from "./period-fields";
+import { FinanceSummary } from "./finance";
 import { SellerFilter } from "./seller-filter";
 import { availableTransitions, catalogItem } from "@/lib/catalog";
 
@@ -709,6 +711,15 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
   const followups = kind === "followups" ? await followupTabs(member, query, dueAt) : null;
   const params = followups ? { ...query, section: followups.current.key } : query;
   const base = filters({ member, kind, params });
+  const finance = ["invoices", "payments", "credit-notes"].includes(kind);
+  const period = params.period && (Object.hasOwn(periods, params.period) || params.period === "custom")
+    ? params.period : "all";
+  const range = finance ? dateRange(zone, period, params.from, params.to) : null;
+  if (range && period !== "all") {
+    base.OR = [{ effectiveAt: range.window }, { effectiveAt: null, createdAt: range.window }];
+  }
+  if (kind === "payments" && params.method)
+    base.fields = { path: ["method"], equals: params.method };
   const adminQuotes = kind === "quotes" && orgAccess(member, "quotes.view") && orgAccess(member, "users.view");
   const creators = adminQuotes ? await db.user.findMany({
     where: { organizationId: member.organizationId },
@@ -847,11 +858,19 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
       )}
       <Card title={kind === "followups" && !calendar ? "Scheduled follow-ups" : undefined}>
         <Filter
-          key={adminQuotes ? JSON.stringify(params) : followups?.current.key}
+          key={adminQuotes || finance ? JSON.stringify(params) : followups?.current.key}
           params={params}
           clearHref={followups ? "?section=" + followups.current.key : undefined}
         >
           {followups && <input type="hidden" name="section" value={followups.current.key} />}
+          {range && <PeriodFields periods={{ all: "All time", ...periods }} period={period} start={range.start} end={range.end} />}
+          {kind === "payments" && (
+            <select name="method" aria-label="Payment method" defaultValue={params.method}>
+              <option value="">All payment methods</option>
+              {["bank transfer", "cash", "card", "cheque", "other"].map(method =>
+                <option value={method} key={method}>{label(method)}</option>)}
+            </select>
+          )}
           {adminQuotes && <>
             <SellerFilter people={creators} initialId={params.seller} label="Created by" />
             <label>From<input type="date" name="from" defaultValue={params.from} /></label>
@@ -897,6 +916,11 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
             </label>
           )}
         </Filter>
+        {range && <>
+          {range.error && <p role="alert" className="error">{range.error}</p>}
+          <small>Filtered by effective date, or creation date for unposted records. Invoice balances include all payments and credits to date.</small>
+          <FinanceSummary member={member} kind={kind} where={where} groups={groups} />
+        </>}
         {quoteDates?.error && <p role="alert" className="error">{quoteDates.error}</p>}
         {board ? (
           <div className="board">

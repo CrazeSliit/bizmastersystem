@@ -1,0 +1,45 @@
+.chart {
+  margin: 1rem 0;
+  padding: 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  break-inside: avoid;
+}
+.chart h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0;
+}
+.bar {
+  display: flex;
+  margin: 1rem 0;
+  height: 14px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--muted);
+  print-color-adjust: exact;
+}
+.legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 1rem;
+}
+.legend span {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  color: var(--muted-foreground);
+}
+.legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  print-color-adjust: exact;
+}
+.legend strong {
+  display: block;
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

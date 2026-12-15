@@ -23,7 +23,15 @@ export function StaffRole({
     <>
       <label>
         Branch
-        <select name="branchId" required value={branch} onChange={(e) => { setBranch(e.target.value); setRole(""); }}>
+        <select
+          name="branchId"
+          required
+          value={branch}
+          onChange={(e) => {
+            setBranch(e.target.value);
+            setRole("");
+          }}
+        >
           <option value="">Choose branch</option>
           {branches.map((b) => (
             <option key={b.id} value={b.id}>
@@ -35,15 +43,31 @@ export function StaffRole({
       {roles.length > 0 && (
         <label>
           Role
-          <select name="initialRole" required value={role} onChange={e=>setRole(e.target.value)}>
+          <select
+            name="initialRole"
+            required
+            value={role}
+            onChange={(e) => setRole(e.target.value)}
+          >
             <option value="">Choose role</option>
-            {divisions.map(name => (
-              <option key={name} value={name} disabled={!roles.includes("Project officer") || !available.some(team => team.name === name)}>
+            {divisions.map((name) => (
+              <option
+                key={name}
+                value={name}
+                disabled={
+                  !roles.includes("Project officer") ||
+                  !available.some((team) => team.name === name)
+                }
+              >
                 {name}
               </option>
             ))}
-            <option value="Salesperson" disabled={!roles.includes("Salesperson")}>Salesperson</option>
-            <option value="System administrator" disabled={!roles.includes("System administrator")}>Admin</option>
+            <option value="Salesperson" disabled={!roles.includes("Salesperson")}>
+              Salesperson
+            </option>
+            <option value="System administrator" disabled={!roles.includes("System administrator")}>
+              Admin
+            </option>
           </select>
         </label>
       )}

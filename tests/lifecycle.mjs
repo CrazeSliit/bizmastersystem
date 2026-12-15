@@ -71,6 +71,19 @@ export async function lifecycle(db) {
   })) invite.set(key, value);
   await assert.rejects(serial(db, tx => adminWrite(tx, administrator, invite)), /cannot assign/);
   assert.equal(await db.user.count({where:{normalizedEmail:"blocked@example.invalid"}}), 0);
+  invite.set("initialRole", "Project officer");
+  await assert.rejects(serial(db, tx => adminWrite(tx, administrator, invite)), /cannot assign/);
+  invite.set("initialRole", "Creative Forge");
+  invite.set("email", "creative-staff@example.invalid");
+  await serial(db, tx => adminWrite(tx, administrator, invite));
+  const creativeStaff = await db.user.findFirstOrThrow({
+    where: { normalizedEmail: "creative-staff@example.invalid" },
+    include: { assignments: { include: { team: true, role: true } } },
+  });
+  assert.equal(creativeStaff.assignments.length, 1);
+  assert.equal(creativeStaff.assignments[0].role.name, "Project officer");
+  assert.equal(creativeStaff.assignments[0].scopeType, "team");
+  assert.equal(creativeStaff.assignments[0].team.name, "Creative Forge");
   for (const kind of ["prospects", "leads", "activities", "followups", "orders", "quotes", "invoices", "payments", "credit-notes", "commissions", "payouts", "reports"]) {
     assert(orgAccess(administrator, kind + ".view"));
     for (const action of ["create", "update", "approve", "export"])

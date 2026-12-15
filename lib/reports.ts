@@ -64,7 +64,9 @@ export async function report(
   const zone = member.organization.timezone;
   const today = Temporal.Now.plainDateISO(zone);
   const until = Temporal.PlainDate.from(params.end || today.toString());
-  const start = params.start ? localTime(params.start, zone) : undefined;
+  const aging = type === "receivable-aging";
+  const from = aging ? params.issuedFrom : params.start;
+  const start = from ? localTime(from, zone) : undefined;
   const end = localTime(until.add({ days: 1 }).toString(), zone);
   check(!start || end > start, "Check the reporting period.");
   const window = { gte: start, lt: end };
@@ -130,7 +132,7 @@ export async function report(
   const records = await db.workRecord.findMany({
     where: {
       ...permitted,
-      [dates]: type === "receivable-aging" ? { lt: end } : window,
+      [dates]: window,
       ownerId: params.mine ? member.id : undefined,
     },
     include: {
@@ -166,6 +168,7 @@ export async function report(
       : [[], []];
   const creditsById = new Map(credits.map((r) => [r.sourceId, r._sum.amount?.toString()]));
   const paymentsById = new Map(allocations.map((r) => [r.invoiceId, r._sum.amount?.toString()]));
+  let billed = new Amount(0), received = new Amount(0), applied = new Amount(0);
   for (const record of records) {
     const event = record.events[0];
     if (!event) continue;
@@ -216,7 +219,13 @@ export async function report(
       case "receivable-aging": {
         if (status !== "issued") break;
         const credited = new Amount(creditsById.get(record.id) || 0);
-        const due = new Amount(amount).minus(credited).minus(paymentsById.get(record.id) || 0);
+        const paid = new Amount(paymentsById.get(record.id) || 0);
+        const due = new Amount(amount).minus(credited).minus(paid);
+        if (aging) {
+          billed = billed.plus(amount);
+          received = received.plus(paid);
+          applied = applied.plus(credited);
+        }
         if (type === "invoice-summary") add(f.net, f.tax, amount, credited.toFixed(2), due.toFixed(2));
         else if (due.gt(0)) {
           if (!f.due) {
@@ -273,7 +282,9 @@ export async function report(
         break;
     }
   }
-  return { title, columns, rows };
+  return { title, columns, rows, summary: aging ? {
+    billed: billed.toFixed(2), received: received.toFixed(2), credits: applied.toFixed(2),
+  } : undefined };
 }
 export function sumColumn(rows: ReportRow[], index: number) {
   return rows.reduce((sum, r) => sum.add(r.cells[index] || 0), new Amount(0)).toFixed(2);
