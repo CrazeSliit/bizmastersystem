@@ -35,6 +35,7 @@ import { Document, ExtraFields, ProjectTasks, OrderPayment, DeliveryPlan } from 
 import { divisions } from "@/lib/operations";
 import { Conversation } from "./conversation";
 import { money } from "@/lib/pricing";
+import { availableTransitions, catalogItem } from "@/lib/catalog";
 
 const label = (s: string) => s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
 const derivedLabels: Values = {
@@ -277,7 +278,10 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
 function Transition({ member, row, next }: { member: Member; row: WorkRecord; next: string }) {
   const convert = next === "converted";
   const complete = row.kind === "followups" && next === "completed";
+  const unpublish = catalogItem(row.kind) && next === "draft";
   const title =
+    unpublish ? "Unpublish and edit" :
+    catalogItem(row.kind) && next === "published" ? "Publish" :
     row.kind === "quotes" && next === "accepted"
       ? "Record customer acceptance"
       : row.kind === "projects" && next === "active"
@@ -301,7 +305,8 @@ function Transition({ member, row, next }: { member: Member; row: WorkRecord; ne
         id={row.id}
         version={row.version}
         label={title}
-        confirm={requiredReason.includes(next) ? "Confirm " + title.toLowerCase() + "?" : undefined}
+        confirm={unpublish ? "Remove this item from the live catalog until you publish it again?" :
+          requiredReason.includes(next) ? "Confirm " + title.toLowerCase() + "?" : undefined}
       >
         <input type="hidden" name="kind" value={row.kind} />
         <input type="hidden" name="next" value={next} />
@@ -379,7 +384,7 @@ async function Detail({ member, kind, row }: { member: Member; kind: string; row
     take: 50,
   });
   const edit = await db.workRecord.count({ where: { ...scope(member, kind, "update"), id: row.id } });
-  const states = mod.states[row.status] ?? [];
+  const states = availableTransitions(member, row);
   const colleagues =
     assignable.includes(kind) &&
     orgAccess(member, kind + ".update") &&

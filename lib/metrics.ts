@@ -8,27 +8,62 @@ import { recordPath } from "./modules";
 
 export const periods = {
   today: "Today",
+  yesterday: "Yesterday",
   week: "This week",
+  last7: "Last 7 days",
   month: "This month",
+  previousMonth: "Last month",
+  last30: "Last 30 days",
   quarter: "This quarter",
   year: "This year",
 };
-export function dateRange(timezone: string, key: string) {
-  const end = Temporal.Now.plainDateISO(timezone);
-  const first = end.with({ day: 1 });
-  const start =
-    key === "today"
-      ? end
-      : key === "week"
-        ? end.subtract({ days: end.dayOfWeek - 1 })
-        : key === "quarter"
-          ? first.with({ month: 1 + 3 * Math.floor((first.month - 1) / 3) })
-          : key === "year"
-            ? first.with({ month: 1 })
-            : first;
+export function dateRange(timezone: string, key: string, from?: string, to?: string) {
+  const today = Temporal.Now.plainDateISO(timezone);
+  const first = today.with({ day: 1 });
+  let start = first;
+  let end = today;
+  let error = "";
+  switch (key) {
+    case "today":
+      start = today;
+      break;
+    case "yesterday":
+      start = end = today.subtract({ days: 1 });
+      break;
+    case "week":
+      start = today.subtract({ days: today.dayOfWeek - 1 });
+      break;
+    case "last7":
+      start = today.subtract({ days: 6 });
+      break;
+    case "last30":
+      start = today.subtract({ days: 29 });
+      break;
+    case "previousMonth":
+      start = first.subtract({ months: 1 });
+      end = first.subtract({ days: 1 });
+      break;
+    case "quarter":
+      start = first.with({ month: 1 + 3 * Math.floor((first.month - 1) / 3) });
+      break;
+    case "year":
+      start = first.with({ month: 1 });
+      break;
+    case "custom":
+      try {
+        const valid = /^[1-9]\d{3}-\d{2}-\d{2}$/;
+        if (!from || !to || !valid.test(from) || !valid.test(to) || from > to)
+          throw new RangeError();
+        const dates = [Temporal.PlainDate.from(from), Temporal.PlainDate.from(to)];
+        [start, end] = dates;
+      } catch {
+        error = "Choose a valid start and end date. Showing this month instead.";
+      }
+  }
   return {
     start: start.toString(),
     end: end.toString(),
+    error,
     window: {
       gte: localTime(start.toString(), timezone),
       lt: localTime(end.add({ days: 1 }).toString(), timezone),
@@ -36,13 +71,16 @@ export function dateRange(timezone: string, key: string) {
   };
 }
 
-export async function metrics(member: Member, period: string) {
+export async function metrics(
+  member: Member,
+  period: string,
+  range = dateRange(member.organization.timezone, period),
+) {
   const db = getDb();
-  const zone = member.organization.timezone;
-  const { start, end, window } = dateRange(zone, period);
+  const { start, end, window } = range;
   const href = (kind: string, report: string, all = false) =>
     can(member, "reports.view")
-      ? "/reports/" + report + "?end=" + end + (all ? "" : "&start=" + start)
+      ? "/reports/" + report + (all ? "" : "?end=" + end + "&start=" + start)
       : recordPath(kind);
   const cards = [];
   if (can(member, "orders.view")) {

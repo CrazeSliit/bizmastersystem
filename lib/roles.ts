@@ -24,7 +24,7 @@ export const operations = [
   "reports",
 ];
 export const roleDomains: Record<string, string[]> = {
-  "System administrator": [...administration, "products"],
+  "System administrator": [...administration, ...operations.filter((domain) => domain !== "approvals")],
   Executive: operations,
   "Sales manager": [
     "customers",
@@ -73,7 +73,9 @@ export const roleDomains: Record<string, string[]> = {
 };
 export const actions = ["view", "create", "update", "approve", "export"];
 export function initialActions(role: string, domain: string) {
-  if (domain === "products" && role === "System administrator") return ["view", "create", "update"];
+  if (role === "System administrator" && ["products", "packages", "price-lists"].includes(domain))
+    return ["view", "create", "update"];
+  if (role === "System administrator" && operations.includes(domain)) return ["view"];
   if (role === "Auditor" || domain === "audit" || domain === "reports") return ["view", "export"];
   if (role === "Salesperson" && ["products", "packages", "price-lists"].includes(domain))
     return ["view"];

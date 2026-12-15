@@ -1,7 +1,9 @@
+import { StatusRing } from "./charts";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Temporal } from "@js-temporal/polyfill";
-import { metrics, periods } from "@/lib/metrics";
+import { metrics } from "@/lib/metrics";
+import { DashboardFilters, dashboardFilters } from "./dashboard-filters";
 import { getDb } from "@/lib/db";
 import { modules, recordPath } from "@/lib/modules";
 import { scope, visible } from "@/lib/records";
@@ -14,6 +16,7 @@ import { RecordLink } from "./records";
 import { Print } from "./controls";
 import { ShoppingBag, Wallet, ReceiptText, Target, UsersRound } from "lucide-react";
 import { z } from "zod";
+import { AdminDashboard, canMonitor } from "./monitoring";
 
 const metricIcons = new Map([
   ["Booked sales", ShoppingBag],
@@ -248,12 +251,30 @@ export async function Analytics({
 }
 
 export async function Dashboard({ member, params }: { member: Member; params: Params }) {
+  if (canMonitor(member)) return <AdminDashboard member={member} params={params} />;
   const db = getDb();
-  const period = params.period && Object.hasOwn(periods, params.period) ? params.period : "month";
-  const cards = await metrics(member, period);
+  const filters = dashboardFilters(params, member.organization.timezone);
+  const cards = await metrics(member, filters.period, filters.range);
+  const statuses = await Promise.all(
+    ["quotes", "orders"]
+      .filter((kind) => can(member, kind + ".view"))
+      .map(async (kind) => ({
+        kind,
+        groups: await db.workRecord.groupBy({
+          by: ["status"],
+          where: { ...scope(member, kind), createdAt: filters.range.window },
+          _count: true,
+          orderBy: { status: "asc" },
+        }),
+      })),
+  );
   const due = can(member, "followups.view")
     ? await db.workRecord.findMany({
-        where: { ...scope(member, "followups"), status: { in: ["open", "in_progress"] } },
+        where: {
+          ...scope(member, "followups"),
+          dueAt: filters.dueAt,
+          status: { in: ["open", "in_progress"] },
+        },
         take: 6,
         orderBy: { dueAt: "asc" },
       })
@@ -269,7 +290,7 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
   const pipeline = can(member, "leads.view")
     ? await db.workRecord.groupBy({
         by: ["status"],
-        where: scope(member, "leads"),
+        where: { ...scope(member, "leads"), status: { in: filters.statuses } },
         _count: true,
         _sum: { amount: true },
       })
@@ -287,18 +308,12 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
         {member.organization.name} ·{" "}
         {member.assignments.map((a) => a.role.name).join(", ") || "Waiting for a role assignment"}
       </p>
-      {cards.length > 0 && (
-        <div className="periods row">
-          {Object.entries(periods).map(([key, label]) => (
-            <Link
-              href={"/dashboard?period=" + key}
-              aria-current={period === key ? "page" : undefined}
-              key={key}
-            >
-              {label}
-            </Link>
-          ))}
-        </div>
+      {(cards.length > 0 || can(member, "followups.view")) && (
+        <DashboardFilters
+          filters={filters}
+          showTasks={can(member, "followups.view")}
+          showLeads={can(member, "leads.view")}
+        />
       )}
       <div className="stats">
         {cards.map((card) => {
@@ -326,8 +341,12 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
         )}
       </div>
       <div className="grid2">
-        {pipeline.length > 0 && (
+        {statuses.map((s) => (
+          <StatusRing key={s.kind} {...s} />
+        ))}
+        {can(member, "leads.view") && (
           <Card title="Sales Stages">
+            {!pipeline.length && <p>No leads in these stages.</p>}
             <div className="bars">
               {pipeline.map((g) => (
                 <div key={g.status}>

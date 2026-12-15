@@ -9,6 +9,7 @@ import { adminWrite } from "../lib/admin.ts";
 import { scope } from "../lib/records.ts";
 import { Temporal } from "@js-temporal/polyfill";
 import { activeMember } from "../lib/member.ts";
+import { orgAccess, can } from "../lib/permissions.ts";
 import { stageSuggestions, followupSections, scheduledSection } from "../lib/followups.ts";
 
 export async function lifecycle(db) {
@@ -60,6 +61,11 @@ export async function lifecycle(db) {
   }
   const salesperson = await employee("sales-one", "Salesperson");
   const administrator = await employee("catalog-admin", "System administrator");
+  for (const kind of ["prospects", "leads", "activities", "followups", "orders", "quotes", "invoices", "payments", "credit-notes", "commissions", "payouts", "reports"]) {
+    assert(orgAccess(administrator, kind + ".view"));
+    for (const action of ["create", "update", "approve", "export"])
+      assert(!can(administrator, kind + "." + action));
+  }
   const manager = await employee("manager", "Sales manager");
   const finance = await employee("finance", "Finance");
   const checker = await employee("checker", "Finance");
@@ -108,7 +114,7 @@ export async function lifecycle(db) {
           ? crmWrite
           : commercialWrite;
     const path = await serial(db, (tx) => method({ tx, member, request: randomUUID() }, form));
-    return fetchRow(path.split("/").at(-1));
+    return fetchRow(path.replace(/\/edit$/, "").split("/").at(-1));
   }
   const save = (kind, fields) =>
     write({ kind, action: "save", title: "Test " + kind, ...fields }, responsible(kind));
@@ -200,6 +206,26 @@ export async function lifecycle(db) {
   assert.equal(product.code, null);
   assert.equal(product.fields.unit, undefined);
   assert.match(product.number, /^PRD-/);
+  for (const [kind, data] of [
+    ["products", fields],
+    ["packages", { code: "ADMIN", quantity: "1", product: product.id }],
+    ["price-lists", { start: today.toString(), due, priority: "5", unitPrice: "1100", quantity: "1", product: product.id }],
+  ]) {
+    const input = { kind, action: "save", title: "Admin " + kind, ...data };
+    await assert.rejects(write(input, salesperson));
+    const draft = await write(input, administrator);
+    if (kind === "packages")
+      await assert.rejects(move(draft, "published", {}, manager), /Invalid transition/);
+    const live = await move(draft, "published", {}, administrator);
+    await assert.rejects(move(live, "draft", {}, salesperson));
+    const reopened = await move(live, "draft", {}, administrator);
+    const changed = await write({
+      ...input, id: reopened.id, version: reopened.version, title: "Updated " + kind,
+    }, administrator);
+    const published = await move(changed, "published", {}, administrator);
+    assert.equal(published.title, "Updated " + kind);
+    await move(published, "retired", {}, administrator);
+  }
   const list = () =>
     save("price-lists", {
       start: today.toString(),

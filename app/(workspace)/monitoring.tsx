@@ -1,0 +1,440 @@
+import { cashSeries, StatusRing, Trend } from "./charts";
+import { SellerFilter } from "./seller-filter";
+import Link from "next/link";
+import { Banknote, CircleDollarSign, ClipboardList, ReceiptText } from "lucide-react";
+import { can, orgAccess, type Member } from "@/lib/access";
+import { getDb } from "@/lib/db";
+import { currentGrant } from "@/lib/member";
+import { dashboardFilters, DashboardFilters } from "./dashboard-filters";
+import { modules, recordPath, displayStage } from "@/lib/modules";
+import { Amount, money } from "@/lib/pricing";
+import { scope, visible } from "@/lib/records";
+import { Badge, Card, Heading, Pager, Table, date, pageSize, skip, type Params } from "./shared";
+
+const stages = ["prospects", "leads", "quotes", "orders"];
+const finance = ["invoices", "payments", "credit-notes", "commissions", "payouts"];
+const domains = [
+  ...stages,
+  ...finance,
+  "activities",
+  "followups",
+  "projects",
+  "customers",
+  "contracts",
+  "renewals",
+  "targets",
+  "evaluations",
+];
+
+export function canMonitor(member: Member) {
+  const admins = member.assignments.filter(
+    (a) => a.role.isSystem && a.role.name === "System administrator" && a.scopeType === "org",
+  );
+  return (
+    admins.length > 0 &&
+    [...domains, "users", "reports"].every((kind) =>
+      orgAccess({ ...member, assignments: admins }, kind + ".view"),
+    )
+  );
+}
+
+function Bars({
+  rows,
+}: {
+  rows: { id?: string; label: string; value: number; text?: string; href?: string }[];
+}) {
+  const max = Math.max(1, ...rows.map((row) => Math.abs(row.value)));
+  return (
+    <div className="monitor-bars">
+      {rows.map(({ id, label, value, text, href }) => (
+        <div key={id ?? label}>
+          {href ? <Link href={href}>{label}</Link> : <span>{label}</span>}
+          <strong>{text ?? value}</strong>
+          <div aria-hidden="true">
+            <i style={{ width: (Math.abs(value) / max) * 100 + "%" }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export async function AdminDashboard({ member, params }: { member: Member; params: Params }) {
+  const db = getDb();
+  const {
+    organizationId,
+    organization: { timezone },
+  } = member;
+  const filters = dashboardFilters(params, timezone);
+  const { window } = filters.range;
+  const kind = domains.find((k) => k === params.activity);
+  const query = params.search?.trim().slice(0, 100) || "";
+  const retained = new URLSearchParams();
+  for (const key of ["seller", "period", "from", "to", "stage", "due"])
+    if (params[key]) retained.set(key, params[key]!);
+  const allFilters = new URLSearchParams(retained);
+  if (kind) allFilters.set("activity", kind);
+  if (query) allFilters.set("search", query);
+  const people = await db.user.findMany({
+    where: {
+      organizationId,
+      assignments: {
+        some: {
+          ...currentGrant(),
+          role: {
+            isSystem: true,
+            name: "Salesperson",
+            status: "active",
+            archivedAt: null,
+          },
+        },
+      },
+    },
+    select: { id: true, displayName: true, normalizedEmail: true },
+    orderBy: { displayName: "asc" },
+  });
+  const ownerId = people.find((p) => p.id === params.seller)?.id;
+  const selected = people.filter((p) => !ownerId || p.id === ownerId);
+  const invoice = {
+    ...scope(member, "invoices"),
+    status: "issued",
+    // Invoices may be created by Finance. Attribute them to the order or renewal owner.
+    ...(ownerId ? { source: { ownerId, organizationId } } : {}),
+  };
+  const history = {
+    organizationId,
+    actorId: ownerId,
+    occurredAt: window,
+    record: {
+      AND: [
+        visible(member, kind ? [kind] : domains),
+        query
+          ? {
+              OR: [
+                { title: { contains: query, mode: "insensitive" as const } },
+                { number: { contains: query, mode: "insensitive" as const } },
+              ],
+            }
+          : {},
+      ],
+    },
+  };
+  const now = new Date();
+  const [
+    counts,
+    series,
+    billed,
+    paid,
+    credits,
+    followups,
+    events,
+    total,
+    leads,
+    activeStaff,
+    commissions,
+  ] = await Promise.all([
+    db.workRecord.groupBy({
+      by: ["ownerId", "kind", "status"],
+      where: {
+        organizationId,
+        ownerId,
+        kind: { in: [...stages, "followups", "activities"] },
+        createdAt: window,
+      },
+      _count: true,
+      _sum: { amount: true },
+    }),
+    cashSeries(organizationId, timezone, ownerId, filters.range),
+    db.workRecord.aggregate({ where: invoice, _sum: { amount: true } }),
+    db.allocationEvent.aggregate({
+      where: { organizationId, invoice, effectiveAt: { lte: now } },
+      _sum: { amount: true },
+    }),
+    db.workRecord.aggregate({
+      where: {
+        ...scope(member, "credit-notes"),
+        source: invoice,
+        status: "issued",
+        effectiveAt: { lte: now },
+      },
+      _sum: { amount: true },
+    }),
+    db.workRecord.findMany({
+      where: {
+        ...scope(member, "followups"),
+        dueAt: filters.dueAt,
+        ownerId,
+        status: { in: ["open", "in_progress"] },
+      },
+      select: {
+        id: true,
+        title: true,
+        dueAt: true,
+        owner: { select: { displayName: true } },
+      },
+      orderBy: { dueAt: "asc" },
+      take: 6,
+    }),
+    db.recordEvent.findMany({
+      where: history,
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      skip: skip(params),
+      take: pageSize(params),
+      select: {
+        id: true,
+        occurredAt: true,
+        action: true,
+        fromStatus: true,
+        toStatus: true,
+        actor: { select: { displayName: true } },
+        record: { select: { id: true, number: true, title: true, kind: true } },
+      },
+    }),
+    db.recordEvent.count({ where: history }),
+    db.workRecord.groupBy({
+      by: ["status"],
+      where: { ...scope(member, "leads"), ownerId, status: { in: filters.statuses } },
+      _count: true,
+    }),
+    db.user.count({ where: { organizationId, status: "active" } }),
+    db.workRecord.groupBy({
+      by: ["status"],
+      where: { ...scope(member, "commissions"), ownerId, status: { not: "rejected" } },
+      _sum: { amount: true },
+    }),
+  ]);
+  const count = (kind: string, id?: string) =>
+    counts.reduce((n, g) => (g.kind === kind && (!id || id === g.ownerId) ? n + g._count : n), 0);
+  const gross = new Amount(String(billed._sum.amount ?? 0));
+  const receipts = new Amount(String(paid._sum.amount ?? 0));
+  const adjustments = new Amount(String(credits._sum.amount ?? 0));
+  const due = gross.minus(receipts).minus(adjustments);
+  const orderTotals = selected
+    .map((p) => ({
+      ...p,
+      amount: counts
+        .filter((g) => g.ownerId === p.id && g.kind === "orders" && g.status !== "cancelled")
+        .reduce((sum, g) => sum.plus(String(g._sum.amount ?? 0)), new Amount(0)),
+      href:
+        "/dashboard?" + new URLSearchParams({ ...Object.fromEntries(allFilters), seller: p.id }),
+    }))
+    .sort((a, b) => b.amount.cmp(a.amount));
+  const grouped = (kind: string) => {
+    const totals = new Map<string, number>();
+    for (const g of counts)
+      if (g.kind === kind) totals.set(g.status, (totals.get(g.status) ?? 0) + g._count);
+    return Array.from(totals, ([status, _count]) => ({ status, _count })).sort((a, b) =>
+      a.status.localeCompare(b.status),
+    );
+  };
+  const cards = [
+    { label: "New prospects", value: count("prospects"), icon: ClipboardList },
+    {
+      label: "Booked sales before tax",
+      value: money(series.booked),
+      icon: CircleDollarSign,
+    },
+    {
+      label: "Net collections",
+      value: money(series.collected),
+      icon: Banknote,
+    },
+    { label: "Outstanding today", value: money(due), icon: ReceiptText },
+  ];
+  return (
+    <>
+      <Heading title={"Welcome, " + member.displayName.split(" ")[0]}>
+        {can(member, "prospects.create") && (
+          <Link className="primary" href="/sales/prospects/new">
+            New prospect
+          </Link>
+        )}
+        <Link href="/admin/users">Active staff ({activeStaff})</Link>
+        <Link className="secondary" href="/reports">
+          Reports
+        </Link>
+      </Heading>
+      <DashboardFilters filters={filters}>
+        <SellerFilter key={ownerId || "all"} people={people} initialId={ownerId} />
+        {kind && <input type="hidden" name="activity" value={kind} />}
+        {query && <input type="hidden" name="search" value={query} />}
+      </DashboardFilters>
+      <div className="stats">
+        {cards.map(({ label, value, icon: Icon }) => (
+          <div key={label} className="panel metric">
+            <span>
+              {label}
+              <Icon aria-hidden="true" />
+            </span>
+            <strong>{value}</strong>
+          </div>
+        ))}
+      </div>
+      <Trend points={series.points} />
+      <div className="grid2">
+        <Card title="Sales activity">
+          <small>Records created during the selected period</small>
+          <Bars
+            rows={[...stages, "followups", "activities"].map((kind) => ({
+              label: modules[kind].label,
+              value: count(kind),
+              href: recordPath(kind),
+            }))}
+          />
+        </Card>
+        <Card title="Accounts receivable">
+          <small>All issued invoices through today, including earlier periods</small>
+          <Bars
+            rows={[
+              ["Invoiced", gross],
+              ["Payments less reversals", receipts],
+              ["Credits", adjustments],
+              ["Outstanding", due],
+            ].map(([label, value]) => ({
+              label: String(label),
+              value: Number(value),
+              text: money(value),
+            }))}
+          />
+          <div className="row">
+            <Link href="/collections">Collections</Link>
+            {finance.map((k) => (
+              <Link key={k} href={recordPath(k)}>
+                {modules[k].label}
+              </Link>
+            ))}
+          </div>
+        </Card>
+      </div>
+      <div className="grid2">
+        <StatusRing kind="quotes" groups={grouped("quotes")} />
+        <StatusRing kind="orders" groups={grouped("orders")} />
+      </div>
+      <Card title="Salesperson performance">
+        <small>
+          New records by current owner. Order totals include tax and exclude cancellations.
+        </small>
+        {orderTotals.length > 0 && (
+          <Bars
+            rows={orderTotals.map((p) => ({
+              id: p.id,
+              label: p.displayName,
+              href: p.href,
+              value: p.amount.toNumber(),
+              text: money(p.amount),
+            }))}
+          />
+        )}
+        <Table
+          columns={[
+            "Salesperson",
+            "Prospects",
+            "Leads",
+            "Quotes",
+            "Orders",
+            "Follow-ups",
+            "Order total",
+          ]}
+          rows={orderTotals.map((p) => [
+            <Link key={p.id} href={p.href}>
+              {p.displayName}
+            </Link>,
+            ...[...stages, "followups"].map((k) => count(k, p.id)),
+            money(p.amount),
+          ])}
+        />
+      </Card>
+      <div className="grid2">
+        <Card title="Current sales stages">
+          <Bars
+            rows={filters.statuses.map((status) => ({
+              label: status[0].toUpperCase() + status.slice(1),
+              value: leads.find((g) => g.status === status)?._count ?? 0,
+            }))}
+          />
+          <Link href="/sales/pipeline">View sales stages</Link>
+        </Card>
+        <Card title="Open follow-ups">
+          {!followups.length && <p>No open follow-ups.</p>}
+          {followups.map((r) => (
+            <div key={r.id} className="between">
+              <div>
+                <Link href={recordPath("followups", r.id)}>{r.title}</Link>
+                <br />
+                <small>{r.owner.displayName}</small>
+              </div>
+              <div>
+                {r.dueAt && r.dueAt < now && <Badge status="overdue" />} {date(r.dueAt, timezone)}
+              </div>
+            </div>
+          ))}
+          <Link href="/followups">View follow-ups</Link>
+        </Card>
+      </div>
+      <Card title="Commission balances">
+        <div className="row">
+          {["eligible", "pending_approval", "approved", "allocated_to_batch", "paid"].map(
+            (status) => (
+              <div className="panel" key={status}>
+                <Badge status={status} />
+                <p>{money(commissions.find((c) => c.status === status)?._sum.amount ?? 0)}</p>
+              </div>
+            ),
+          )}
+        </div>
+      </Card>
+      <Card title="Activity history">
+        <form
+          id="history"
+          action="/dashboard#history"
+          className="row monitor-filter"
+          key={allFilters.toString()}
+        >
+          {Array.from(retained, ([key, value]) => (
+            <input key={key} type="hidden" name={key} value={value} />
+          ))}
+          <label>
+            Record type
+            <select name="activity" defaultValue={kind || ""}>
+              <option value="">All record types</option>
+              {domains.map((k) => (
+                <option key={k} value={k}>
+                  {modules[k].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Find a record
+            <input
+              type="search"
+              name="search"
+              placeholder="Name or number"
+              maxLength={100}
+              defaultValue={query}
+            />
+          </label>
+          <button className="secondary">Filter history</button>
+          {(kind || query) && (
+            <Link href={"/dashboard?" + retained + "#history"}>Clear history filters</Link>
+          )}
+        </form>
+        <small>Actions are listed by the staff member who made the change.</small>
+        <Table
+          columns={["Time", "Staff", "Record", "Action", "From", "To"]}
+          rows={events.map((e) => [
+            date(e.occurredAt, timezone),
+            e.actor.displayName,
+            <Link key={e.id} href={recordPath(e.record.kind, e.record.id)}>
+              {e.record.number} · {e.record.title}
+            </Link>,
+            e.action.split(".").at(-1)?.replaceAll("_", " "),
+            e.fromStatus && <Badge key="from" status={displayStage(e.record.kind, e.fromStatus)} />,
+            e.toStatus && <Badge key="to" status={displayStage(e.record.kind, e.toStatus)} />,
+          ])}
+        />
+        <Pager total={total} params={params} />
+      </Card>
+    </>
+  );
+}

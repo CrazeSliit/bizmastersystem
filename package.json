@@ -15,6 +15,7 @@
     "dev": "next dev",
     "dev:local": "node --conditions=react-server scripts/seed-dev.mjs --serve",
     "seed:dev": "node --conditions=react-server scripts/seed-dev.mjs",
+    "seed:main": "node --conditions=react-server scripts/seed-main.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

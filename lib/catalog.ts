@@ -5,6 +5,22 @@ import { check } from "./admin.ts";
 import type { Tx } from "./identity.ts";
 import type { Member } from "./member.ts";
 import type { WorkRecord } from "./generated/prisma/client.ts";
+import { modules } from "./modules.ts";
+import { orgAccess } from "./permissions.ts";
+
+export function catalogItem(kind: string) {
+  return ["products", "packages", "price-lists"].includes(kind);
+}
+
+export function availableTransitions(member: Member, { kind, status }: WorkRecord) {
+  const states = modules[kind].states[status] ?? [];
+  if (!catalogItem(kind)) return states;
+  const admins = member.assignments.filter(({ role }) => role.isSystem && role.name === "System administrator");
+  if (!orgAccess({ ...member, assignments: admins }, kind + ".update")) return states;
+  if (status === "published") return ["draft", ...states];
+  if (kind === "packages" && status === "draft") return ["published", ...states];
+  return states;
+}
 
 // Published default lists are effective through their last local calendar day.
 export async function catalogPrices(tx: Tx, member: Member, productIds: string[]) {

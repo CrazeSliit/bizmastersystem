@@ -21,7 +21,7 @@ import {
 } from "./records.ts";
 import { Amount, decimal, calculate, anniversary } from "./pricing.ts";
 import { invoiceItems } from "./invoicing.ts";
-import { catalogPrices, validatePublication } from "./catalog.ts";
+import { availableTransitions, catalogItem, catalogPrices, validatePublication } from "./catalog.ts";
 import { divisions, divisionFor } from "./operations.ts";
 import type { Tx } from "./identity.ts";
 
@@ -782,7 +782,12 @@ export async function commercialWrite(ctx: Context, form: FormData) {
     await update(ctx, row, { fields: f }, undefined, "tasks");
     return back;
   }
-  check(modules[kind].states[row.status]?.includes(next), "Invalid transition.");
+  check(availableTransitions(member, row).includes(next), "Invalid transition.");
+  if (catalogItem(kind) && next === "draft") {
+    for (const key of approvalMetadata) delete f[key];
+    await update(ctx, row, { status: next, fields: f });
+    return back + "/edit";
+  }
   const changes: Prisma.WorkRecordUncheckedUpdateInput = { status: next, fields: f };
   if (kind === "orders" && next === "handed_over") {
     const invoice = await orderInvoice(ctx, row);
