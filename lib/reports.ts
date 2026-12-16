@@ -13,7 +13,7 @@ export const reports: Record<string, [string, string, string[]]> = {
   "lead-loss": ["Lost opportunities", "leads", ["Source", "Estimated", "Reason"]],
   activity: ["Sales activity", "activities", ["Type", "Outcome", "Minutes"]],
   "followup-compliance": ["Follow-up compliance", "followups", ["Due", "Completed", "On time"]],
-  "invoice-summary": ["Invoice summary", "invoices", ["Net", "Tax", "Gross", "Credit", "Balance"]],
+  "invoice-summary": ["Invoice summary", "invoices", ["Net", "Tax", "Gross", "Balance"]],
   "payment-collections": [
     "Payment collections",
     "payments",
@@ -226,7 +226,7 @@ export async function report(
           received = received.plus(paid);
           applied = applied.plus(credited);
         }
-        if (type === "invoice-summary") add(f.net, f.tax, amount, credited.toFixed(2), due.toFixed(2));
+        if (type === "invoice-summary") add(f.net, f.tax, amount, due.toFixed(2));
         else if (due.gt(0)) {
           if (!f.due) {
             add("On delivery", due.toFixed(2), 0, "Current");

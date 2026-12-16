@@ -3,6 +3,39 @@ import { Form } from "./controls";
 import { Field, Card, date } from "./shared";
 import type { WorkRecord } from "@/lib/generated/prisma/client";
 
+export function FollowupNote({ row, latest, write, zone }: {
+  row: WorkRecord;
+  latest?: { id: string; body: string; createdAt: Date; author: { displayName: string } };
+  write: boolean;
+  zone: string;
+}) {
+  const { notes, outcome } = row.fields as Record<string, string>;
+  return (
+    <div className="followup-note">
+      {outcome && <p><strong>Outcome</strong> {outcome}</p>}
+      {latest ? (
+        <div>
+          <p>{latest.body}</p>
+          <small>{latest.author.displayName} · {date(latest.createdAt, zone)}</small>
+        </div>
+      ) : notes ? <p>{notes}</p> : !outcome && <small>No notes yet</small>}
+      {write && (
+        <details key={latest?.id ?? "new"}>
+          <summary>Add note</summary>
+          <Form action="comment" id={row.id} version={row.version} label="Save note">
+            <input type="hidden" name="kind" value="followups" />
+            <input type="hidden" name="inlineNote" value="1" />
+            <label>
+              What happened?
+              <textarea name="body" rows={3} maxLength={2000} required />
+            </label>
+          </Form>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export async function Conversation({ row, write }: { row: WorkRecord; write: boolean }) {
   const db = getDb();
   const where = { organizationId: row.organizationId, recordId: row.id };
@@ -23,26 +56,26 @@ export async function Conversation({ row, write }: { row: WorkRecord; write: boo
   const kind = <input type="hidden" name="kind" value={row.kind} />;
   return (
     <div className="grid2">
-      <Card title="Internal comments">
+      <Card title={row.kind === "followups" ? "Follow-up notes" : "Internal comments"}>
         {write && (
           <Form
             key={comments[0]?.id}
             action="comment"
             id={row.id}
             version={row.version}
-            label="Add comment"
+            label={row.kind === "followups" ? "Save note" : "Add comment"}
           >
             {kind}
-            <Field label="Comment" name="body" type="textarea" required />
+            <Field label={row.kind === "followups" ? "What happened?" : "Comment"} name="body" type="textarea" required />
           </Form>
         )}
         {comments.map((c) => (
           <div key={c.id}>
             <strong>{c.author.displayName}</strong> · {date(c.createdAt)}
-            <p>{c.body}</p>
+            <p className="whitespace-pre-line">{c.body}</p>
           </div>
         ))}
-        {!comments.length && <p>No comments yet.</p>}
+        {!comments.length && <p>{row.kind === "followups" ? "No notes yet." : "No comments yet."}</p>}
       </Card>
       <Card title="Attachments">
         {write && (

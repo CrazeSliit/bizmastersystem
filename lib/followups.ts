@@ -16,6 +16,13 @@ type Section = (typeof followupSections)[number];
 
 export function scheduledSection(section: Section): Prisma.WorkRecordWhereInput {
   const reminder = { fields: { path: ["type"], equals: "payment reminder" } };
+  // Keep the original record link for history, but show its follow-ups under Leads after conversion.
+  if (section.key === "prospecting") {
+    return { source: { kind: "prospects", status: { not: "converted" } }, NOT: reminder };
+  }
+  if (section.key === "leads") {
+    return { source: { OR: [{ kind: "leads" }, { kind: "prospects", status: "converted" }] }, NOT: reminder };
+  }
   const related = { source: { is: { kind: { in: section.kinds } } } };
   return section.key === "payments" ? { OR: [related, reminder] } : { ...related, NOT: reminder };
 }

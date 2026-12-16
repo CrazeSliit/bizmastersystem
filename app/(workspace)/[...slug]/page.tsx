@@ -1,3 +1,4 @@
+import { BusinessPerformance } from "../business-performance";
 import { Analytics, Dashboard } from "../reporting";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -10,7 +11,8 @@ import { SignOut, ThemeToggle } from "../controls";
 import { Admin } from "../admin";
 import { Records, RecordLink } from "../records";
 import { can } from "@/lib/access";
-import { modules, recordPath } from "@/lib/modules";
+import { modules, recordLabel, recordPath } from "@/lib/modules";
+import { isSalesperson } from "@/lib/permissions";
 import { visible } from "@/lib/records";
 import { Heading, Card, type Params } from "../shared";
 
@@ -37,7 +39,9 @@ async function Workspace(props: PageProps<"/[...slug]">) {
         <Link href="/dashboard">Back to dashboard</Link>
       </Card>
     );
-  else if (base === "dashboard") {
+  else if (base === "dashboard" && section === "business-performance") {
+    content = <BusinessPerformance member={member} params={params} />;
+  } else if (base === "dashboard") {
     content = <Dashboard member={member} params={params} />;
   } else if (
     ["approvals", "reports", "collections"].includes(base) ||
@@ -91,6 +95,7 @@ async function Workspace(props: PageProps<"/[...slug]">) {
           <span className="crumb">
             {slug
               .filter((s) => s.length < 32)
+              .map((s, i) => i === 0 && s === "orders" ? recordLabel(s, isSalesperson(member)) : s)
               .join(" / ")
               .replaceAll("-", " ")}
           </span>

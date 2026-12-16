@@ -2,7 +2,7 @@
 import { PeriodFields } from "./period-fields";
 import type { Params } from "./shared";
 import type { ReactNode } from "react";
-import { displayStage, modules } from "@/lib/modules";
+import { displayStage, modules, recordLabel } from "@/lib/modules";
 import { followupSections } from "@/lib/followups";
 import { can, type Member } from "@/lib/access";
 
@@ -157,7 +157,7 @@ export function DashboardFilters({
                 <option value="">All {kind}</option>
                 {options.map((s) => (
                   <option key={s} value={s}>
-                    {displayStage(kind, s)
+                    {kind === "prospects" && s === "converted" ? "Converted (history)" : displayStage(kind, s)
                       .replaceAll("_", " ")
                       .replace(/^./, (c) => c.toUpperCase())}
                   </option>
@@ -173,7 +173,7 @@ export function DashboardFilters({
                   <option value="">All records</option>
                   {personal.kinds.map((k) => (
                     <option key={k} value={k}>
-                      {modules[k].label}
+                      {recordLabel(k, true)}
                     </option>
                   ))}
                 </select>

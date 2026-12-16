@@ -2,11 +2,13 @@
 import { useState } from "react";
 
 export function PeriodFields({
+  label = "Period",
   periods,
   period,
   start,
   end,
 }: {
+  label?: string;
   periods: Record<string, string>;
   period: string;
   start: string;
@@ -17,7 +19,7 @@ export function PeriodFields({
   return (
     <>
       <label>
-        Period
+        {label}
         <select name="period" value={selection} onChange={(e) => setSelection(e.target.value)}>
           {Object.entries(periods).map(([key, label]) => (
             <option key={key} value={key}>

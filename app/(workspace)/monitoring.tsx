@@ -40,7 +40,7 @@ export function canMonitor(member: Member) {
   );
 }
 
-function Bars({
+export function Bars({
   rows,
 }: {
   rows: { id?: string; label: string; value: number; text?: string; href?: string }[];
@@ -128,7 +128,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
     quoteCounts,
     quotes,
     series,
-    { gross, receipts, adjustments, due },
+    { gross, receipts, due },
     followups,
     events,
     total,
@@ -142,6 +142,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
         organizationId,
         ownerId,
         kind: { in: [...stages.filter((k) => k !== "quotes"), "followups", "activities"] },
+        NOT: { kind: "prospects", status: "converted" },
         createdAt: window,
       },
       _count: true,
@@ -297,14 +298,12 @@ export async function AdminDashboard({ member, params }: { member: Member; param
         </Card>
         <Card title="Accounts receivable">
           <small>
-            Sales booked and renewals invoiced in the selected period, less payments and credits
-            through today.
+            Sales booked and renewals invoiced in the selected period. Outstanding balances are current through today.
           </small>
           <Bars
             rows={[
               ["Invoiced", gross],
               ["Payments less reversals", receipts],
-              ["Credits", adjustments],
               ["Outstanding", due],
             ].map(([label, value]) => ({
               label: String(label),

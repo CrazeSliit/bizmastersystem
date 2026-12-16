@@ -435,6 +435,8 @@ export const modules: Record<string, Module> = {
     },
   },
 };
+export const recordLabel = (kind: string, personal: boolean) =>
+  personal && kind === "orders" ? "Invoices" : modules[kind].label;
 export const recordPath = (kind: string, id?: string) => "/" + modules[kind].path + (id ? "/" + id : "");
 export function displayStage(kind: string, status: string) {
   return kind === "quotes" && status === "pending_approval" ? "customer_decision" : status;

@@ -220,15 +220,17 @@ try {
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/prospect-mobile.png" });
   await page.locator("[name=title]").fill("Test customer");
+  await page.locator("[name=phone]").fill("+1 (202) 555-0148");
   await page.getByRole("combobox", { name: "Source" }).selectOption("observation");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByText("Changes saved.").waitFor();
   const prospect = await db.workRecord.findFirstOrThrow({
     where: { kind: "prospects", title: "Test customer" },
   });
-  assert.deepEqual(prospect.fields, { source: "observation", priority: "normal" });
+  assert.deepEqual(prospect.fields, { source: "observation", priority: "normal", phone: "+1 (202) 555-0148" });
   await page.goto(origin + "/followups");
   await page.getByText("Make first contact").waitFor();
+  assert.equal(await page.locator(".stage-item .followup-call").getAttribute("href"), "tel:+12025550148");
   const categories = page.getByRole("navigation", { name: "Follow-up categories" });
   for (const name of ["Prospecting", "Leads", "Quotations", "Payments"])
     assert.equal(await categories.getByRole("link", { name: new RegExp(name) }).count(), 1);
@@ -277,6 +279,13 @@ try {
   const link = await page.getByRole("link", { name: /evidence.png/ }).getAttribute("href");
   const file = await page.request.get(origin + link);
   assert.equal(file.headers()["content-type"], "image/webp");
+  await page.goto(origin + "/sales/prospects?period=all");
+  const afterConversion = page.getByRole("navigation", { name: "Prospect sources" });
+  await afterConversion.waitFor();
+  assert.deepEqual(await afterConversion.locator("strong").allTextContents(), ["0","0","0","0"]);
+  assert.equal(await page.locator('tbody a[href="/sales/prospects/'+prospect.id+'"]').count(), 0);
+  await page.goto(origin + "/sales/leads");
+  await page.locator('tbody a[href^="/sales/leads/"]').first().waitFor();
   await lifecycle(db);
   const advance = await db.workRecord.findFirstOrThrow({
     where: { kind: "payments", amount: 400, status: "posted" },
@@ -294,7 +303,7 @@ try {
   await page.goto(origin + "/invoices?q=" + encodeURIComponent(advance.source.number));
   const invoices = page.getByRole("region", {name:/Issued invoices/});
   await invoices.waitFor();
-  assert.deepEqual(await invoices.locator("strong").allTextContents(), ["LKR 1,200.00","LKR 0.00","LKR 0.00"]);
+  assert.deepEqual(await invoices.locator("strong").allTextContents(), ["LKR 1,200.00","LKR 0.00"]);
   await page.goto(origin + "/credit-notes?status=approved");
   await page.getByRole("region", {name:"Matching credit notes"}).getByText("LKR 20.00").waitFor();
   await page.goto(origin + "/collections");
@@ -349,6 +358,8 @@ try {
   assert.equal(await outstanding.textContent(), "LKR 125,000.00");
   await page.goto(origin + "/dashboard");
   await page.getByRole("heading", { name: "Accounts receivable" }).waitFor();
+  const businessButton = page.getByRole("link", { name: "Business Performance", exact: true });
+  assert.equal(await businessButton.count(), 0);
   const sellerSearch = page.getByRole("combobox", { name: "Salesperson", exact: true });
   await sellerSearch.fill("unknown-salesperson");
   await page.getByText("No matching salesperson").waitFor();
@@ -417,6 +428,7 @@ try {
   assert.equal(await outstanding.textContent(), "LKR 0.00");
   const balances = page.locator("section").filter({has: page.getByRole("heading", { name: "Accounts receivable" })});
   assert.equal(await balances.locator(".monitor-bars strong").last().textContent(), "LKR 0.00");
+  assert.equal(await balances.locator(".monitor-bars strong").count(), 3);
   await page.locator(".trend-bin").first().waitFor();
   assert.equal(await page.locator(".trend-bin").count(), 12);
   await page.setViewportSize({ width: 360, height: 780 });
@@ -674,6 +686,59 @@ try {
   });
   await page.goto(origin+"/dashboard");
   await page.locator("main h1").first().waitFor();
+  const business = page.getByRole("region", { name: "Business Performance" });
+  await businessButton.click();
+  await business.waitFor();
+  const activityCard = business.getByRole("link", { name: "Sales Activities" });
+  const performanceCard = business.getByRole("link", { name: "Sales Performance" });
+  const left = await activityCard.boundingBox();
+  const right = await performanceCard.boundingBox();
+  assert(left.y === right.y && left.x + left.width < right.x);
+  if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/business-desktop.png" });
+  await activityCard.click();
+  const shortcuts = page.getByRole("navigation", { name: "Sales Activities" });
+  await shortcuts.waitFor();
+  assert.deepEqual(
+    await shortcuts.getByRole("link").evaluateAll(links =>
+      links.map(link => [link.textContent, link.getAttribute("href")]),
+    ),
+    [
+      ["Prospects", "/sales/prospects"],
+      ["Leads", "/sales/leads"],
+      ["Quotes", "/quotes"],
+      ["Invoices", "/orders"],
+      ["Follow-ups", "/followups"],
+    ],
+  );
+  const activityBars = page.locator(".monitor-bars:visible").first();
+  assert.deepEqual(await activityBars.getByRole("link").allTextContents(),
+    ["Prospects", "Leads", "Quotes", "Invoices", "Follow-ups", "Activities"]);
+  await page.getByRole("heading", { name: "Leads by stage" }).waitFor();
+  assert.equal(await page.getByRole("heading", { name: "Introduced sales" }).count(), 0);
+  if (process.env.VISUAL_CHECK) await page.screenshot({path: ".next/sales-activity.png", fullPage:true});
+  await businessButton.click();
+  await performanceCard.click();
+  await page.getByRole("heading", { name: "Sales Performance" }).waitFor();
+  await page.getByRole("link", { name: /^Booked sales/ }).waitFor();
+  assert.equal(await page.locator(".status-ring:visible").count(), 2);
+  assert.equal(await page.locator(".monitor-bars:visible").count(), 1);
+  assert.equal(await page.locator(".monitor-bars:visible").last().locator("strong").count(), 3);
+  assert.equal(await page.getByRole("region", {name:"Prospects by source"}).count(), 0);
+  await page.getByRole("heading", { name: "Accepted and completed projects" }).waitFor();
+  if (process.env.VISUAL_CHECK) await page.screenshot({path: ".next/performance.png", fullPage:true});
+  await page.setViewportSize({ width: 360, height: 800 });
+  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await businessButton.click();
+  await business.waitFor();
+  assert((await activityCard.boundingBox()).y < (await performanceCard.boundingBox()).y);
+  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/business-mobile.png" });
+  await page.locator("main").getByRole("link", { name: "Dashboard", exact: true }).click();
+  await page.waitForURL(origin + "/dashboard");
+  await page.setViewportSize({ width: 1400, height: 920 });
+  console.log("Salesperson Business Performance dashboard passed");
+  await page.goto(origin + "/dashboard");
+  await page.locator("main h1").first().waitFor();
   const dashboardSelect = name => page.getByRole("combobox",{name,exact:true});
   assert.equal(await dashboardSelect("Prospect status").count(), 1, await page.locator("main").innerText());
   await dashboardSelect("Prospect status").selectOption("converted");
@@ -699,6 +764,17 @@ try {
   await page.locator(".dashboard-stats a").filter({hasText:"Prospects"}).click();
   await page.waitForURL(/sales\/prospects\?from=.*to=.*status=converted/);
   await page.locator('tbody a[href="/sales/prospects/'+prospect.id+'"]').waitFor();
+  await page.getByRole("columnheader", { name: "Days in system" }).waitFor();
+  const prospectRow = page.locator("tbody tr").filter({ hasText: prospect.number });
+  const timer = prospectRow.getByRole("timer");
+  assert.equal(await timer.locator("strong").innerText(), "0 days");
+  const clock = timer.locator("span");
+  const initialTime = await clock.innerText();
+  assert.match(initialTime, /^\d{2}:\d{2}:\d{2}$/);
+  await page.waitForFunction(
+    ([element, first]) => element.textContent !== first,
+    [await clock.elementHandle(), initialTime],
+  );
   await page.goto(origin+"/dashboard?record=orders&search=SO-PRIOR&seller="+priorSale.ownerId);
   await page.getByText("No recent records.").waitFor();
   await page.getByRole("button",{name:"Reset",exact:true}).click();
@@ -706,22 +782,170 @@ try {
   assert.equal(await dashboardSelect("Order status").inputValue(),"");
   console.log("Salesperson dashboard filters, search, record isolation and reset passed");
   await page.goto(origin+"/orders");
-  await page.getByRole("heading",{name:"Orders",exact:true}).waitFor();
+  await page.getByRole("heading",{name:"Invoices",exact:true}).waitFor();
+  await page.locator('aside a[href="/orders"][title="Invoices"]').waitFor({state:"attached"});
   assert.equal(await orderStaff.count(),0);
   await page.goto(origin+"/orders/staff/"+priorSale.ownerId);
   assert.equal(await page.getByRole("heading",{name:/Orders .*sales-one/}).count(),0);
   assert.equal(await page.locator("main tbody tr").count(),0);
-  await page.goto(origin+"/sales/activities?seller="+priorSale.ownerId);
+  await page.goto(origin + "/sales/leads");
+  await page.getByRole("heading", { name: "Leads", exact: true }).waitFor();
+  assert.equal(await page.locator('a[href="/sales/pipeline"], a[href="/sales/activities"]').count(), 0);
+  for (const path of ["/sales/pipeline", "/sales/activities/staff/" + priorSale.ownerId]) {
+    await page.goto(origin + path);
+    await page.getByRole("heading", { name: "Page unavailable" }).waitFor();
+  }
+  const sold = await db.workRecord.create({
+    data: { ...priorSale, ownerId:testUser.id, kind:"orders", status:"completed",
+      title:"My sale", number:"SO-PERSONAL", effectiveAt:oldOrder.effectiveAt, amount:"175000",
+      fields:{ advanceReceipt:"PAY-ADVANCE" } },
+  });
+  const fullyPaid = await db.workRecord.create({
+    data: { ...priorSale, ownerId:testUser.id, kind:"orders", status:"completed",
+      title:"Fully paid sale", number:"SO-FULL", effectiveAt:oldOrder.effectiveAt, amount:"25000" },
+  });
+  for (const [order, number, amount] of [[sold, "PAY-ADVANCE", "50000"], [fullyPaid, "PAY-FULL", "25000"]]) {
+    const invoice = await db.workRecord.create({
+      data: { ...priorSale, kind:"invoices", status:"issued", title:"Finance invoice",
+        sourceId:order.id, number:"INV-"+number, amount:order.amount, effectiveAt:new Date() },
+    });
+    const payment = await db.workRecord.create({
+      data: { ...priorSale, kind:"payments", status:"posted", title:"Payment",
+        sourceId:invoice.id, number, amount, effectiveAt:new Date() },
+    });
+    await db.allocationEvent.create({
+      data: { organizationId:order.organizationId, actorId:priorSale.ownerId,
+        invoiceId:invoice.id, paymentId:payment.id, action:"posted", amount },
+    });
+  }
+  for (const order of [sold, oldOrder]) {
+    const project = await db.workRecord.create({
+      data:{...priorSale, kind:"projects", status:"closed", title:"Delivered",
+        number:"PJ-"+order.number, sourceId:order.id},
+    });
+    await db.recordEvent.create({
+      data:{organizationId:project.organizationId,recordId:project.id,actorId:priorSale.ownerId,
+        action:"closed",fromStatus:"active",toStatus:"closed",snapshot:{},version:1,
+        occurredAt:oldOrder.effectiveAt},
+    });
+  }
+  await page.goto(origin+"/dashboard/business-performance?view=performance&seller="+priorSale.ownerId);
+  await page.locator('select[name="period"]').selectOption("custom");
+  for (const field of ["from","to"]) await page.locator('input[name="'+field+'"]').fill("2024-02-28");
+  await page.getByLabel("Project milestone").selectOption("completed");
+  await page.getByRole("button",{name:"Apply",exact:true}).click();
+  await page.getByText(/PJ-SO-PERSONAL/).waitFor();
+  assert.equal(await page.getByText(/PJ-SO-PRIOR/).count(),0);
+  assert.equal(await page.locator(".monitor-bars:visible").last().locator("strong").last().textContent(),"LKR 125,000.00");
+  assert.equal(await page.getByRole("heading", { name: "Order payments", exact: true }).count(), 0);
+  await page.getByRole("link", {name:"Sales Activities", exact:true}).click();
+  await page.getByRole("heading", {name:"Sales Activities", exact:true}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("from"), "2024-02-28");
+  const sourceChart = page.getByRole("region", { name: "Prospects by source" });
+  await sourceChart.getByText("No prospects from these sources").waitFor();
+  assert.deepEqual(await sourceChart.locator("strong").allTextContents(), ["0", "0", "0"]);
+  await activityBars.getByRole("link",{name:"Activities"}).click();
   await page.getByRole("heading",{name:"My activity history"}).waitFor();
-  assert.equal(await staffActivity.count(),0);
-  await feed.getByText("Converted prospect to lead").waitFor();
-  assert.equal(await page.getByRole("combobox",{name:"Staff member"}).count(),0);
-  assert.equal(await feed.getByText("sales-one",{exact:true}).count(),0);
-  await page.goto(origin+"/sales/activities?activity=orders&seller="+priorSale.ownerId);
-  await page.getByText(/No activity matches/).waitFor();
-  await page.goto(origin+"/sales/activities/staff/"+priorSale.ownerId);
-  assert.equal(await feed.count(),0);
-  assert.equal(await page.getByRole("heading",{name:"sales-one"}).count(),0);
+  console.log("Personal sales, project milestones and seller isolation passed");
+  await db.workRecord.create({
+    data: { ...priorSale, ownerId: testUser.id, kind: "prospects", status: "new",
+      title: "Older prospect", number: "PS-OLDER", createdAt: new Date(Date.now() - 5 * 86400000) },
+  });
+  await page.goto(origin + "/sales/prospects?q=PS-OLDER&period=all");
+  await page.getByRole("timer").getByText("5 days", { exact: true }).waitFor();
+  const sourceNames = ["Observation", "Referral", "Contact"];
+  await db.workRecord.createMany({
+    data: [...sourceNames, "Other"].map(name => ({
+      ...priorSale, ownerId:testUser.id, kind:"prospects", status:"new",
+      title:"Source test "+name, number:"PS-SRC-"+name,
+      fields:{source:name.toLowerCase(),priority:name==="Referral"?"high":"normal"},
+    })),
+  });
+  await page.goto(origin + "/sales/prospects?q=PS-SRC");
+  const sourceNav = page.getByRole("navigation", {name:"Prospect sources"});
+  await sourceNav.waitFor();
+  assert.deepEqual(await sourceNav.locator("strong").allTextContents(), ["4", "1", "1", "1"]);
+  assert.deepEqual(await sourceChart.locator("strong").allTextContents(), ["1", "1", "1"]);
+  assert.equal(await sourceChart.getByText("33.3%", { exact:true }).count(), 3);
+  for (const name of sourceNames) {
+    await sourceNav.getByRole("link", {name:new RegExp(name)}).click();
+    await page.getByRole("heading", {name:name+" prospects"}).waitFor();
+    assert.deepEqual(await sourceChart.locator("strong").allTextContents(), ["1", "1", "1"]);
+    assert.equal(await page.locator("tbody:visible tr").count(), 1);
+    await page.getByRole("link", {name:new RegExp("PS-SRC-"+name)}).waitFor();
+  }
+  await page.setViewportSize({ width: 360, height: 800 });
+  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  if (process.env.VISUAL_CHECK) await page.screenshot({path:".next/prospect-cards.png"});
+  await sourceNav.getByRole("link", {name:/Total Prospects 4/}).click();
+  await page.waitForURL(origin + "/sales/prospects?q=PS-SRC");
+  await page.locator("tbody:visible tr").nth(3).waitFor();
+  const prospectFilters = page.getByRole("form", {name:"Prospect filters"});
+  assert.equal(await prospectFilters.locator("[name=period]").inputValue(), "month");
+  await prospectFilters.locator("[name=period]").selectOption("today");
+  await prospectFilters.locator("[name=priority]").selectOption("high");
+  await prospectFilters.locator("[name=status]").selectOption("new");
+  await prospectFilters.getByRole("button", { name:"Apply" }).click();
+  await sourceNav.getByRole("link", { name:/Total Prospects 1/ }).waitFor();
+  assert.deepEqual(await sourceChart.locator("strong").allTextContents(), ["0","1","0"]);
+  await sourceNav.getByRole("link", { name:/Referral/ }).click();
+  await page.getByRole("heading", {name:"Referral prospects"}).waitFor();
+  assert.equal(await prospectFilters.locator("[name=priority]").inputValue(), "high");
+  assert.equal(await page.locator("tbody:visible tr").count(), 1);
+  await prospectFilters.getByRole("link", {name:"Reset"}).click();
+  await page.waitForURL(origin+"/sales/prospects");
+  assert.equal(await prospectFilters.locator("[name=period]").inputValue(), "month");
+  console.log("Prospect source cards and filtered lists passed");
+  await db.workRecord.createMany({
+    data: [["Upcoming", 2, "open"], ["Late", -2, "in_progress"], ["Done", -1, "completed"]]
+      .map(([title, days, status]) => ({
+        ...priorSale, ownerId: testUser.id, kind: "followups", status, sourceId: prospect.id,
+        number: "FOL-TEST-" + title, title, fields: { type: "call" },
+        dueAt: new Date(Date.now() + days * 86400000),
+      })),
+  });
+  await page.goto(origin + "/followups?section=prospecting");
+  const dueForm = page.getByRole("form", {name:"Follow-up dates"});
+  const taskRow = name => page.locator("tbody:visible tr").filter({hasText:"FOL-TEST-" + name});
+  await categories.waitFor();
+  assert.equal(await taskRow("Upcoming").count(), 0);
+  await categories.getByRole("link", {name:/Leads/}).click();
+  const liveTimer = taskRow("Upcoming").getByRole("timer");
+  await liveTimer.waitFor();
+  const initialCountdown = await liveTimer.innerText();
+  await page.waitForFunction(([el, text]) => el.innerText !== text, [await liveTimer.elementHandle(), initialCountdown]);
+  assert.match(await taskRow("Late").getByRole("timer").innerText(), /Overdue/);
+  assert.equal(await taskRow("Done").getByRole("timer").count(), 0);
+  const upcoming = taskRow("Upcoming");
+  assert.equal(await upcoming.getByRole("link",{name:/^Call /}).getAttribute("href"), "tel:+12025550148");
+  const noteURL = page.url();
+  for (const note of ["Customer asked for a callback", "Confirmed a meeting for Friday"]) {
+    await upcoming.getByText("Add note", {exact:true}).click();
+    await upcoming.getByLabel("What happened?").fill(note);
+    await upcoming.getByRole("button", {name:"Save note"}).click();
+    await upcoming.locator("p").filter({hasText:note}).waitFor();
+    assert.equal(page.url(), noteURL);
+    assert.equal(await taskRow("Late").getByText(note).count(), 0);
+  }
+  await page.reload();
+  await upcoming.getByText("Confirmed a meeting for Friday").waitFor();
+  assert.equal(await db.comment.count({where:{record:{number:"FOL-TEST-Upcoming"}}}), 2);
+  console.log("Follow-up notes saved without changing the selected list");
+  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  assert(await liveTimer.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+  if (process.env.VISUAL_CHECK) await page.locator(".followup-records").screenshot({path:".next/followup-dates.png"});
+  for (const [period, included, excluded] of [["next7","Upcoming","Late"],["overdue","Late","Upcoming"]]) {
+    await dueForm.locator("select").selectOption(period);
+    await dueForm.getByRole("button", {name:"Apply"}).click();
+    await page.waitForURL(url => url.searchParams.get("period") === period);
+    await taskRow(included).waitFor();
+    assert.equal(await taskRow(excluded).count(), 0);
+    assert.equal(await taskRow("Done").count(), 0);
+  }
+  await categories.getByRole("link", {name:/Prospecting/}).click();
+  await page.waitForURL(url => url.searchParams.get("section") === "prospecting" && url.searchParams.get("period") === "overdue");
+  assert.equal(await taskRow("Late").count(), 0);
+  console.log("Follow-up countdown, overdue and due filters passed");
   await page.request.post(origin + "/api/auth/sign-out", { ...options, data: {} });
   assert.equal((await recover()).ok(), false);
   const reset = await page.request.post(origin + "/api/auth/request-password-reset", {

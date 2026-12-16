@@ -316,7 +316,8 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
             ...scope(member, kind),
             ownerId,
             createdAt: filters.range.window,
-            status: personal?.charts.find((c) => c.kind === kind)?.selected,
+            status: personal?.charts.find((c) => c.kind === kind)?.selected ??
+              (kind === "prospects" ? { not: "converted" } : undefined),
           },
           _count: true,
           orderBy: { status: "asc" },
@@ -348,6 +349,9 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
       ? {
           AND: [
             visible(member),
+            ...(!personal.charts.some(c => c.kind === "prospects" && c.selected === "converted")
+              ? [{ NOT: { kind: "prospects", status: "converted" } }]
+              : []),
             ...personal.charts
               .filter((c) => c.selected)
               .map((c) => ({
@@ -375,7 +379,7 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
   const staff = orgAccess(member, "users.view")
     ? await db.user.count({ where: { organizationId: member.organizationId, status: "active" } })
     : null;
-  const pipeline = can(member, "leads.view")
+  const pipeline = !personal && can(member, "leads.view")
     ? await db.workRecord.groupBy({
         by: ["status"],
         where: {
@@ -391,6 +395,11 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
   return (
     <>
       <Heading title={"Welcome, " + member.displayName.split(" ")[0]}>
+        {personal && (
+          <Link className="secondary" href="/dashboard/business-performance">
+            Business Performance
+          </Link>
+        )}
         {personal && (
           <Link className="secondary" href="/followups/calendar">
             View calendar
@@ -441,7 +450,7 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
       </div>
       <div className="grid2 dashboard-work">
         {tasks && <TaskPanel data={tasks} params={params} />}
-        {can(member, "leads.view") && (
+        {!personal && can(member, "leads.view") && (
           <Card title="Sales Stages">
             {!pipeline.length && <p>No leads in these stages.</p>}
             <div className="bars">

@@ -1,6 +1,6 @@
 "use server";
 import { redirect } from "next/navigation";
-import { revalidatePath } from "next/cache";
+import { refresh, revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireMember } from "@/lib/access";
 import { getDb } from "@/lib/db";
@@ -49,6 +49,11 @@ export async function mutate(_previous: { error: string }, form: FormData) {
     if (code === "P2025" || code === "P2034")
       return { error: "This record changed. Reload it before saving." };
     return { error: "Unable to save. Check the details and retry." };
+  }
+  if (form.get("action") === "comment" && form.get("kind") === "followups" && form.has("inlineNote")) {
+    revalidatePath(path);
+    refresh();
+    return { error: "" };
   }
   redirect(
     path +

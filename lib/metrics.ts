@@ -4,6 +4,7 @@ import { getDb } from "./db";
 import { Amount, money } from "./pricing";
 import { scope, localTime } from "./records";
 import { can, type Member } from "./access";
+import { isSalesperson } from "./permissions";
 import { recordPath } from "./modules";
 
 export const periods = {
@@ -80,23 +81,27 @@ export async function periodReceivables(
   const db = getDb();
   const { organizationId } = member;
   const now = new Date();
+  // Salespeople see aggregates only for their own orders and renewals, even
+  // when Finance issued the invoice. Never accept a seller ID from this view.
+  const personal = isSalesperson(member);
+  if (personal) ownerId = member.id;
+  const source = (kind: string) =>
+    personal ? { ...scope(member, kind), ownerId } : { organizationId, kind, ownerId };
   const invoice = {
-    ...scope(member, "invoices"),
+    ...(personal ? { organizationId, kind: "invoices" } : scope(member, "invoices")),
     status: "issued",
     AND: [
       {
         OR: [
           {
             source: {
-              organizationId,
-              ownerId,
-              kind: "orders",
+              ...source("orders"),
               effectiveAt: window,
               status: { not: "cancelled" },
             },
           },
           // Renewals have no order booking date. Count them when invoiced.
-          { source: { organizationId, ownerId, kind: "renewals" }, effectiveAt: window },
+          { source: source("renewals"), effectiveAt: window },
         ],
       },
     ],

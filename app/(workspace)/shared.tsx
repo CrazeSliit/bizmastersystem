@@ -49,10 +49,10 @@ export function Badge({ status }: { status: string }) {
     </span>
   );
 }
-export function Table({ columns, rows }: { columns: string[]; rows: ReactNode[][] }) {
+export function Table({ columns, rows, className }: { columns: string[]; rows: ReactNode[][]; className?: string }) {
   return rows.length ? (
     <div className="table-wrap">
-      <table>
+      <table className={className}>
         <thead>
           <tr>
             {columns.map((c) => (
@@ -64,7 +64,7 @@ export function Table({ columns, rows }: { columns: string[]; rows: ReactNode[][
           {rows.map((row, i) => (
             <tr key={i}>
               {row.map((cell, j) => (
-                <td key={j}>{cell ?? "—"}</td>
+                <td key={j} data-label={className ? columns[j] : undefined}>{cell ?? "—"}</td>
               ))}
             </tr>
           ))}

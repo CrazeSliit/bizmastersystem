@@ -49,17 +49,17 @@ export function InvoiceSplit({
   credits: string;
   linked?: boolean;
 }) {
-  const due = Amount.max(0, new Amount(billed).minus(received).minus(credits));
+  const net = new Amount(billed).minus(credits);
+  const due = Amount.max(0, net.minus(received));
   return (
     <Breakdown
       title={
         (linked ? "Linked invoices · all payments to date" : "Issued invoices") +
         " · " +
-        money(billed)
+        (net.eq(billed) ? money(billed) : "Net " + money(net))
       }
       items={[
         ["Received", received, "#0d9488"],
-        ["Credits applied", credits, "#9061dc"],
         ["Outstanding", due.toFixed(2), "#e99a24"],
       ]}
     />

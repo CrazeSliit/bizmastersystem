@@ -39,7 +39,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { can, orgAccess, type Member } from "@/lib/access";
-import { modules, recordPath } from "@/lib/modules";
+import { isSalesperson } from "@/lib/permissions";
+import { modules, recordLabel, recordPath } from "@/lib/modules";
 import { Brand } from "../brand";
 import { Sidebar } from "./controls";
 
@@ -117,10 +118,11 @@ const groups: [string, Item[]][] = [
   ],
 ];
 export function Navigation({ member, path }: { member: Member; path: string }) {
+  const personal = isSalesperson(member);
   const selected = (href: string) => path === href || path.startsWith(href + "/");
   function link([key, Icon, title, href]: Item) {
     const url = href ?? recordPath(key);
-    const label = title ?? modules[key].label;
+    const label = title ?? recordLabel(key, personal);
     const active =
       selected(url) &&
       !groups.some(([, items]) =>
@@ -152,6 +154,7 @@ export function Navigation({ member, path }: { member: Member; path: string }) {
         {link(["notifications", Bell, "Notifications", "/notifications"])}
         {groups.map(([title, items]) => {
           const allowed = items.filter(([key, , , href]) => {
+            if (personal && (key === "activities" || href === "/sales/pipeline")) return false;
             if (href === "/collections" && !can(member, "reports.view")) return false;
             if (href === "/reports" && orgAccess(member, "audit.view")) return true;
             return (title === "Administration" ? orgAccess : can)(member, key + ".view");
