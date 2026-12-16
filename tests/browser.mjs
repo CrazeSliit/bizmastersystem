@@ -164,6 +164,11 @@ try {
   await page.getByRole("button", { name: "Activate account" }).click();
   await page.getByText("Return to sign in").click();
   const options = { headers: { origin } };
+  const wrongSite = await page.request.post(origin + "/api/auth/sign-in/email", {
+    headers: { origin: "https://other.example.invalid" }, data: {},
+  });
+  assert.equal(wrongSite.status(), 403);
+  assert.equal((await wrongSite.json()).code, "SITE_URL_MISMATCH");
   const reuse = await page.request.post(origin + "/api/activate", {
     ...options,
     data: { token, password },

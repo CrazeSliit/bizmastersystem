@@ -19,6 +19,11 @@ export async function post(path: string, body: object) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+  if (response.status === 403) {
+    const details = await response.json().catch(() => null);
+    if (details?.code === "SITE_URL_MISMATCH")
+      throw new Error("This address is not configured for sign-in. Ask your administrator to check APP_BASE_URL.");
+  }
   if (!response.ok)
     throw new Error(
       response.status === 429

@@ -1,5 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { appOrigin } from "../lib/identity.ts";
+
+test("Netlify uses its HTTPS site origin for local defaults and respects configured public URLs", () => {
+  const saved = { ...process.env };
+  try {
+    delete process.env.APP_BASE_URL;
+    delete process.env.SITE_ID;
+    process.env.URL = "https://bizmastersystem.netlify.app/";
+    assert.equal(appOrigin(), "http://localhost:3000");
+    process.env.SITE_ID = "test-site";
+    assert.equal(appOrigin(), "https://bizmastersystem.netlify.app");
+    process.env.APP_BASE_URL = "http://localhost:3000";
+    assert.equal(appOrigin(), "https://bizmastersystem.netlify.app");
+    process.env.APP_BASE_URL = "https://sales.example.com/";
+    assert.equal(appOrigin(), "https://sales.example.com");
+  } finally {
+    for (const key of ["APP_BASE_URL", "SITE_ID", "URL"]) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  }
+});
 import {
   localOrigin,
   localPort,

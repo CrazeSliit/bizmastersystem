@@ -21,10 +21,9 @@ const allowed = new Set([
 export async function POST(request: Request) {
   const path = new URL(request.url).pathname.slice("/api/auth/".length);
   if (!allowed.has(path)) return new Response(null, { status: 404 });
-  if (
-    request.headers.get("origin") !== appOrigin() ||
-    !request.headers.get("content-type")?.includes("application/json")
-  )
+  if (request.headers.get("origin") !== appOrigin())
+    return Response.json({ code: "SITE_URL_MISMATCH" }, { status: 403 });
+  if (!request.headers.get("content-type")?.includes("application/json"))
     return new Response(null, { status: 403 });
   const input = await request
     .clone()

@@ -11,7 +11,20 @@ export const staff = z.object({
   email: z.email().max(254).toLowerCase(),
 });
 export const appName = "Bizmaster Solutions";
-export const appOrigin = () => new URL(process.env.APP_BASE_URL || "http://localhost:3000").origin;
+export function appOrigin() {
+  const configured = new URL(process.env.APP_BASE_URL?.trim() || "http://localhost:3000");
+  // Use Netlify's canonical site URL when a deployment inherits local development defaults.
+  // Never derive the trusted origin from request headers.
+  if (
+    process.env.SITE_ID &&
+    process.env.URL &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(configured.hostname)
+  ) {
+    const site = new URL(process.env.URL);
+    if (site.protocol === "https:") return site.origin;
+  }
+  return configured.origin;
+}
 export function secret() {
   const key = process.env.AUTH_SECRET;
   if (!key || key.length < 32) throw new Error("Configure AUTH_SECRET.");
