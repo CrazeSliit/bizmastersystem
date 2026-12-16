@@ -130,6 +130,10 @@ export function Trend({ points }: { points: Awaited<ReturnType<typeof cashSeries
 
 type Group = { status: string; _count: number };
 const palette: Record<string, string> = {
+  new: "#418ce2",
+  contacted: "#9262d8",
+  converted: "#159b83",
+  disqualified: "#db6077",
   accepted: "#159b83",
   completed: "#159b83",
   confirmed: "#418ce2",
@@ -151,7 +155,15 @@ export function StatusRing({ kind, groups }: { kind: string; groups: Group[] }) 
     return { ...g, color, stop: color + " " + start + "% " + offset + "%" };
   });
   return (
-    <Card title={kind === "quotes" ? "Quotation status" : "Order status"}>
+    <Card
+      title={
+        kind === "prospects"
+          ? "Prospect status"
+          : kind === "quotes"
+            ? "Quotation status"
+            : "Order status"
+      }
+    >
       <small>Current status of records created in the selected period</small>
       <div className="status-ring">
         <div
@@ -164,7 +176,7 @@ export function StatusRing({ kind, groups }: { kind: string; groups: Group[] }) 
           <strong>{total}</strong>
         </div>
         <div>
-          {!total && <p>No {kind} in this period.</p>}
+          {!total && <p>No matching {kind} in this period.</p>}
           {segments.map((s) => (
             <div key={s.status}>
               <i style={{ background: s.color }} />

@@ -1,3 +1,4 @@
+import { dashboardTasks, TaskPanel } from "./dashboard-tasks";
 import { CollectionProgress } from "./collection-progress";
 import { Breakdown, InvoiceSplit } from "./finance";
 import { targetProgress } from "@/lib/performance";
@@ -6,9 +7,10 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Temporal } from "@js-temporal/polyfill";
 import { metrics } from "@/lib/metrics";
-import { DashboardFilters, dashboardFilters } from "./dashboard-filters";
+import { DashboardFilters, dashboardFilters, personalFilters } from "./dashboard-filters";
+import { scheduledSection } from "@/lib/followups";
 import { getDb } from "@/lib/db";
-import { modules, recordPath } from "@/lib/modules";
+import { displayStage, modules, recordPath } from "@/lib/modules";
 import { scope, visible } from "@/lib/records";
 import { allowed, report, reports, sumColumn } from "@/lib/reports";
 import { can, orgAccess, type Member } from "@/lib/access";
@@ -17,7 +19,15 @@ import { InputError } from "@/lib/admin";
 import { Card, Table, Heading, Badge, Pager, skip, pageSize, date, type Params } from "./shared";
 import { RecordLink } from "./records";
 import { Print } from "./controls";
-import { ShoppingBag, Wallet, ReceiptText, Target, UsersRound } from "lucide-react";
+import {
+  ContactRound,
+  FileText,
+  ShoppingBag,
+  Wallet,
+  ReceiptText,
+  Target,
+  UsersRound,
+} from "lucide-react";
 import { z } from "zod";
 import { AdminDashboard, canMonitor } from "./monitoring";
 
@@ -26,6 +36,8 @@ const metricIcons = new Map([
   ["Net collections", Wallet],
   ["Receivables", ReceiptText],
   ["Win rate", Target],
+  ["Prospects", ContactRound],
+  ["Quotations", FileText],
 ]);
 
 export async function Analytics({
@@ -87,7 +99,7 @@ export async function Analytics({
       take: pageSize(params),
       orderBy: { createdAt: "desc" },
     });
-    const results = await Promise.all(targets.map(row => targetProgress(db,member,row)));
+    const results = await Promise.all(targets.map((row) => targetProgress(db, member, row)));
     return (
       <>
         <Heading title="Performance">
@@ -163,7 +175,8 @@ export async function Analytics({
   if (!Object.hasOwn(reports, type)) notFound();
   if (!allowed(member, type)) redirect("/403");
   const args = new URLSearchParams();
-  for (const field of ["start", "issuedFrom", "end", "mine"]) if (params[field]) args.set(field, params[field]!);
+  for (const field of ["start", "issuedFrom", "end", "mine"])
+    if (params[field]) args.set(field, params[field]!);
   let result;
   try {
     result = await report(member, type, params);
@@ -201,7 +214,10 @@ export async function Analytics({
       <Card>
         <form className="row no-print" key={JSON.stringify(params)}>
           {type === "receivable-aging" && (
-            <label>Invoices issued from<input type="date" name="issuedFrom" defaultValue={params.issuedFrom} /></label>
+            <label>
+              Invoices issued from
+              <input type="date" name="issuedFrom" defaultValue={params.issuedFrom} />
+            </label>
           )}
           {type !== "receivable-aging" && (
             <label>
@@ -224,30 +240,43 @@ export async function Analytics({
             My records
           </label>
           <button className="primary">Run report</button>
-          {type === "receivable-aging" && <Link href={base === "collections" ? "/collections" : "/reports/receivable-aging"}>Clear</Link>}
+          {type === "receivable-aging" && (
+            <Link href={base === "collections" ? "/collections" : "/reports/receivable-aging"}>
+              Clear
+            </Link>
+          )}
         </form>
-        {"summary" in result && result.summary && <>
-          <InvoiceSplit {...result.summary} />
-          <Breakdown title="Outstanding by days past due" items={
-            ["Current", "1–30", "31–60", "61–90", "90+"].map((bucket,i) => [
-              bucket, sumColumn(rows.filter(row=>row.cells[7]===bucket),5),
-              ["#0d9488","#4786df","#e99a24","#e07532","#db6372"][i]
-            ])
-          } />
-        </>}
+        {"summary" in result && result.summary && (
+          <>
+            <InvoiceSplit {...result.summary} />
+            <Breakdown
+              title="Outstanding by days past due"
+              items={["Current", "1–30", "31–60", "61–90", "90+"].map((bucket, i) => [
+                bucket,
+                sumColumn(
+                  rows.filter((row) => row.cells[7] === bucket),
+                  5,
+                ),
+                ["#0d9488", "#4786df", "#e99a24", "#e07532", "#db6372"][i],
+              ])}
+            />
+          </>
+        )}
         <p>
           {member.organization.timezone} · {rows.length} rows{" "}
           {type === "receivable-aging" && " · Outstanding LKR " + sumColumn(rows, 5)}
         </p>
-        {type !== "receivable-aging" && <div className="bars">
-          {[...buckets].map(([key, n]) => (
-            <div key={key}>
-              <Badge status={key} />
-              <meter value={n} max={rows.length} aria-label={key} />
-              <strong>{n}</strong>
-            </div>
-          ))}
-        </div>}
+        {type !== "receivable-aging" && (
+          <div className="bars">
+            {[...buckets].map(([key, n]) => (
+              <div key={key}>
+                <Badge status={key} />
+                <meter value={n} max={rows.length} aria-label={key} />
+                <strong>{n}</strong>
+              </div>
+            ))}
+          </div>
+        )}
         <Table
           columns={columns}
           rows={data.map((r) =>
@@ -272,33 +301,74 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
   if (canMonitor(member)) return <AdminDashboard member={member} params={params} />;
   const db = getDb();
   const filters = dashboardFilters(params, member.organization.timezone);
+  const personal = isSalesperson(member) ? personalFilters(member, params) : undefined;
+  const ownerId = personal ? member.id : undefined;
+  const taskCategory = personal?.section ? scheduledSection(personal.section) : {};
   const cards = await metrics(member, filters.period, filters.range);
   const statuses = await Promise.all(
-    ["quotes", "orders"]
+    (personal?.charts.map((c) => c.kind) ?? ["quotes", "orders"])
       .filter((kind) => can(member, kind + ".view"))
       .map(async (kind) => ({
         kind,
         groups: await db.workRecord.groupBy({
           by: ["status"],
-          where: { ...scope(member, kind), createdAt: filters.range.window },
+          where: {
+            ...scope(member, kind),
+            ownerId,
+            createdAt: filters.range.window,
+            status: personal?.charts.find((c) => c.kind === kind)?.selected,
+          },
           _count: true,
           orderBy: { status: "asc" },
         }),
       })),
   );
-  const due = can(member, "followups.view")
-    ? await db.workRecord.findMany({
-        where: {
-          ...scope(member, "followups"),
-          dueAt: filters.dueAt,
-          status: { in: ["open", "in_progress"] },
-        },
-        take: 6,
-        orderBy: { dueAt: "asc" },
-      })
-    : [];
+  const tasks = can(member, "followups.view")
+    ? await dashboardTasks(member, filters, ownerId, personal?.section)
+    : null;
+  if (personal) {
+    for (const { kind, groups } of statuses) {
+      if (kind === "orders") continue;
+      const status = personal.charts.find((c) => c.kind === kind)?.selected;
+      cards.push({
+        name: kind === "quotes" ? "Quotations" : "Prospects",
+        value: String(groups.reduce((sum, g) => sum + g._count, 0)),
+        explanation: status
+          ? "Created in period · " + displayStage(kind,status).replaceAll("_", " ")
+          : "Created in selected period",
+        href:
+          recordPath(kind) + "?" + new URLSearchParams({
+            from: filters.range.start, to: filters.range.end, ...(status ? {status} : {}),
+          }),
+      });
+    }
+  }
   const recent = await db.workRecord.findMany({
-    where: { ...visible(member), ownerId: isSalesperson(member) ? member.id : undefined },
+    where: personal
+      ? {
+          AND: [
+            visible(member),
+            ...personal.charts
+              .filter((c) => c.selected)
+              .map((c) => ({
+                OR: [{ kind: { not: c.kind } }, { status: c.selected }],
+              })),
+            ...(filters.stage
+              ? [{ OR: [{ kind: { not: "leads" } }, { status: { in: filters.statuses } }] }]
+              : []),
+            ...(personal.section ? [{ OR: [{ kind: { not: "followups" } }, taskCategory] }] : []),
+          ],
+          ownerId,
+          kind: personal.record,
+          updatedAt: filters.range.window,
+          OR: personal.search
+            ? [
+                { title: { contains: personal.search, mode: "insensitive" } },
+                { number: { contains: personal.search, mode: "insensitive" } },
+              ]
+            : undefined,
+        }
+      : visible(member),
     take: 6,
     orderBy: { updatedAt: "desc" },
   });
@@ -310,6 +380,7 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
         by: ["status"],
         where: {
           ...scope(member, "leads"),
+          ownerId,
           createdAt: filters.range.window,
           status: { in: filters.statuses },
         },
@@ -320,6 +391,11 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
   return (
     <>
       <Heading title={"Welcome, " + member.displayName.split(" ")[0]}>
+        {personal && (
+          <Link className="secondary" href="/followups/calendar">
+            View calendar
+          </Link>
+        )}
         {can(member, "prospects.create") && (
           <Link href="/sales/prospects/new" className="primary">
             New prospect
@@ -333,11 +409,12 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
       {(cards.length > 0 || can(member, "followups.view")) && (
         <DashboardFilters
           filters={filters}
+          personal={personal}
           showTasks={can(member, "followups.view")}
           showLeads={can(member, "leads.view")}
         />
       )}
-      <div className="stats">
+      <div className="stats dashboard-stats">
         {cards.map((card) => {
           const Icon = metricIcons.get(card.name) ?? Target;
           return (
@@ -362,10 +439,8 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
           </Link>
         )}
       </div>
-      <div className="grid2">
-        {statuses.map((s) => (
-          <StatusRing key={s.kind} {...s} />
-        ))}
+      <div className="grid2 dashboard-work">
+        {tasks && <TaskPanel data={tasks} params={params} />}
         {can(member, "leads.view") && (
           <Card title="Sales Stages">
             {!pipeline.length && <p>No leads in these stages.</p>}
@@ -385,22 +460,11 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
             <Link href="/sales/pipeline">View Sales Stages</Link>
           </Card>
         )}
-        {can(member, "followups.view") && (
-          <Card title="Upcoming follow-ups">
-            {due.length === 0 ? (
-              <p>No open tasks.</p>
-            ) : (
-              due.map((r) => (
-                <div key={r.id} className="between">
-                  <RecordLink row={r} />
-                  <small>{date(r.dueAt, member.organization.timezone)}</small>
-                </div>
-              ))
-            )}
-            <Link href="/followups/calendar">View calendar</Link>
-          </Card>
-        )}
+        {statuses.map((s) => (
+          <StatusRing key={s.kind} {...s} />
+        ))}
         <Card title="Recent records">
+          {personal && <small>Last updated in the selected period</small>}
           {recent.map((r) => (
             <div className="between" key={r.id}>
               <RecordLink row={r} />

@@ -1,3 +1,4 @@
+import { dashboardTasks, TaskPanel } from "./dashboard-tasks";
 import { periodReceivables } from "@/lib/metrics";
 import { cashSeries, StatusRing, Trend } from "./charts";
 import { SellerFilter } from "./seller-filter";
@@ -122,7 +123,6 @@ export async function AdminDashboard({ member, params }: { member: Member; param
       ],
     },
   };
-  const now = new Date();
   const [
     ownedCounts,
     quoteCounts,
@@ -170,22 +170,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
     }),
     cashSeries(organizationId, timezone, ownerId, filters.range),
     periodReceivables(member, window, ownerId),
-    db.workRecord.findMany({
-      where: {
-        ...scope(member, "followups"),
-        dueAt: filters.dueAt,
-        ownerId,
-        status: { in: ["open", "in_progress"] },
-      },
-      select: {
-        id: true,
-        title: true,
-        dueAt: true,
-        owner: { select: { displayName: true } },
-      },
-      orderBy: { dueAt: "asc" },
-      take: 6,
-    }),
+    dashboardTasks(member, filters, ownerId),
     db.recordEvent.findMany({
       where: history,
       orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
@@ -284,7 +269,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
         {kind && <input type="hidden" name="activity" value={kind} />}
         {query && <input type="hidden" name="search" value={query} />}
       </DashboardFilters>
-      <div className="stats">
+      <div className="stats dashboard-stats">
         {cards.map(({ label, value, icon: Icon }) => (
           <div key={label} className="panel metric">
             <span>
@@ -295,7 +280,10 @@ export async function AdminDashboard({ member, params }: { member: Member; param
           </div>
         ))}
       </div>
-      <Trend points={series.points} />
+      <div className="dashboard-focus">
+        <Trend points={series.points} />
+        <TaskPanel data={followups} params={params} />
+      </div>
       <div className="grid2">
         <Card title="Sales activity">
           <small>Records created during the selected period</small>
@@ -421,35 +409,19 @@ export async function AdminDashboard({ member, params }: { member: Member; param
           />
           <Link href="/sales/pipeline">View sales stages</Link>
         </Card>
-        <Card title="Open follow-ups">
-          {!followups.length && <p>No open follow-ups.</p>}
-          {followups.map((r) => (
-            <div key={r.id} className="between">
-              <div>
-                <Link href={recordPath("followups", r.id)}>{r.title}</Link>
-                <br />
-                <small>{r.owner.displayName}</small>
-              </div>
-              <div>
-                {r.dueAt && r.dueAt < now && <Badge status="overdue" />} {date(r.dueAt, timezone)}
-              </div>
-            </div>
-          ))}
-          <Link href="/followups">View follow-ups</Link>
+        <Card title="Commissions created in this period">
+          <div className="row">
+            {["eligible", "pending_approval", "approved", "allocated_to_batch", "paid"].map(
+              (status) => (
+                <div className="panel" key={status}>
+                  <Badge status={status} />
+                  <p>{money(commissions.find((c) => c.status === status)?._sum.amount ?? 0)}</p>
+                </div>
+              ),
+            )}
+          </div>
         </Card>
       </div>
-      <Card title="Commissions created in this period">
-        <div className="row">
-          {["eligible", "pending_approval", "approved", "allocated_to_batch", "paid"].map(
-            (status) => (
-              <div className="panel" key={status}>
-                <Badge status={status} />
-                <p>{money(commissions.find((c) => c.status === status)?._sum.amount ?? 0)}</p>
-              </div>
-            ),
-          )}
-        </div>
-      </Card>
       <Card title="Activity history">
         <form
           id="history"

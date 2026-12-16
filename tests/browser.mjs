@@ -306,10 +306,23 @@ try {
   }
   console.log("Advance appears across all five performance pages");
   await page.goto(origin + "/orders");
+  const orderStaff = page.getByRole("navigation",{name:"Orders by salesperson"});
+  const salesOrders = orderStaff.getByRole("link",{name:/sales-one/});
+  await salesOrders.waitFor();
+  await salesOrders.getByText("LKR 400.00",{exact:true}).waitFor();
+  await salesOrders.getByText("To collect (0)",{exact:true}).waitFor();
+  assert.equal(await page.locator("main tbody").count(),0);
+  await salesOrders.click();
+  await page.getByRole("heading",{name:/Orders .*sales-one/}).waitFor();
   await page.getByRole("columnheader", { name: "Advance", exact: true }).waitFor();
   const fullOrder = page.locator("tbody tr").filter({has:page.getByText("LKR 400.00", {exact:true})});
   await fullOrder.locator('[data-state="paid_in_full"]').first().waitFor();
   assert.equal(await fullOrder.first().locator("td").nth(6).textContent(), "LKR 0.00");
+  assert((await page.locator("main tbody tr").allTextContents()).every(row=>row.includes("sales-one")));
+  await page.getByRole("link",{name:"Back to salespeople"}).click();
+  await orderStaff.waitFor();
+  await page.getByRole("link",{name:"All orders",exact:true}).click();
+  await page.getByRole("columnheader",{name:"Advance",exact:true}).waitFor();
   // An old order invoiced today must not inflate today's outstanding sales.
   const priorSale = await db.workRecord.findFirstOrThrow({
     where: { kind: "orders", owner: { displayName: "sales-one" } },
@@ -323,6 +336,9 @@ try {
     data: { ...priorSale, kind: "invoices", status: "issued", title: "Older sale invoiced today",
       sourceId: oldOrder.id, number: "INV-PRIOR", amount: "125000", effectiveAt: new Date() },
   });
+  await page.goto(origin + "/orders?staff=sales-one");
+  await salesOrders.getByText("To collect (1)",{exact:true}).waitFor();
+  await page.getByRole("region",{name:"Order payment totals"}).getByText("LKR 125,000.00",{exact:true}).waitFor();
   await page.goto(origin + "/dashboard?period=custom&from=2024-02-28&to=2024-02-28&seller=" + priorSale.ownerId);
   const outstanding = page.locator(".stats .metric").last().locator("strong");
   assert.equal(await outstanding.textContent(), "LKR 125,000.00");
@@ -409,6 +425,32 @@ try {
   await page.waitForURL(origin + "/sales/activities");
   await page.getByRole("heading", { name: "Activities", exact: true }).waitFor();
   assert.equal(await page.locator('a[href*="/sales/activities/new"]').count(), 0);
+  await page.goto(origin + "/sales/activities?activity=orders&period=today");
+  const staffActivity = page.getByRole("navigation", {name:"Staff activity"});
+  const sellerCard = staffActivity.getByRole("link",{name:/sales-one/});
+  const sellerCount = await db.recordEvent.count({
+    where:{actorId:priorSale.ownerId, record:{kind:"orders"}},
+  });
+  assert.equal(await sellerCard.locator("b").textContent(),String(sellerCount));
+  assert.equal(await page.getByRole("list",{name:"Activity events"}).count(),0);
+  await sellerCard.click();
+  await page.waitForURL(url=>url.pathname==="/sales/activities/staff/"+priorSale.ownerId);
+  await page.getByRole("heading",{name:"sales-one",exact:true}).waitFor();
+  assert.equal(await staffActivity.count(),0);
+  assert.equal(new URL(page.url()).searchParams.get("activity"),"orders");
+  assert.equal(new URL(page.url()).searchParams.get("period"),"today");
+  const feed = page.getByRole("list", {name:"Activity events"});
+  await feed.getByText(/Received advance of LKR 400.00/).waitFor();
+  assert.equal(await feed.getByText("Recorded balance payment", {exact:true}).count(), 3);
+  assert((await feed.locator("li").allTextContents()).every(text=>text.includes("sales-one")));
+  await page.getByRole("link",{name:"Back to staff"}).click();
+  await page.waitForURL(url=>url.pathname==="/sales/activities" && url.searchParams.get("activity")==="orders");
+  await sellerCard.waitFor();
+  await page.goto(origin + "/sales/activities?activity=prospects&q=" + prospect.number);
+  await staffActivity.getByRole("link",{name:/Test Admin/}).click();
+  await feed.getByText("Converted prospect to lead").waitFor();
+  await feed.getByText("Created prospect").waitFor();
+  console.log("Automatic history, staff filtering, order payments and conversion passed");
   const quote = await db.workRecord.findFirstOrThrow({ where: { kind: "quotes", status: "draft" } });
   await page.goto(origin + "/quotes/" + quote.id);
   await page.locator("summary").filter({ hasText: "Record customer acceptance" }).waitFor();
@@ -614,6 +656,67 @@ try {
   };
   assert.equal((await recover()).ok(), true);
   assert.equal((await page.request.get(origin + "/api/v1/me")).status(), 200);
+  // Use the existing authenticated test user with only the Salesperson grant.
+  const testUser = await db.user.findFirstOrThrow({where:{normalizedEmail:email}});
+  const salesRole = await db.role.findFirstOrThrow({
+    where: {organizationId:testUser.organizationId, name:"Salesperson", isSystem:true},
+  });
+  await db.userRoleAssignment.updateMany({
+    where:{userId:testUser.id, effectiveTo:null}, data:{effectiveTo:new Date()},
+  });
+  await db.userRoleAssignment.create({
+    data:{organizationId:testUser.organizationId,userId:testUser.id,roleId:salesRole.id,scopeType:"org"},
+  });
+  await page.goto(origin+"/dashboard");
+  await page.locator("main h1").first().waitFor();
+  const dashboardSelect = name => page.getByRole("combobox",{name,exact:true});
+  assert.equal(await dashboardSelect("Prospect status").count(), 1, await page.locator("main").innerText());
+  await dashboardSelect("Prospect status").selectOption("converted");
+  await dashboardSelect("Quotation status").selectOption("sent");
+  await dashboardSelect("Order status").selectOption("completed");
+  await page.getByLabel("Follow-up category").selectOption("payments");
+  await page.getByLabel("Recent record type").selectOption("prospects");
+  await page.getByLabel("Search recent records").fill(prospect.number);
+  await page.getByRole("button",{name:"Apply",exact:true}).click();
+  await page.waitForURL(/prospects=converted/);
+  await page.getByRole("link",{name:"View payments follow-ups"}).waitFor();
+  const deadlines = page.getByRole("navigation",{name:"Follow-up deadlines"});
+  await deadlines.getByRole("link",{name:/Due today/}).click();
+  await page.waitForURL(/due=today#open-tasks/);
+  assert.equal(await page.locator('select[name="category"]').inputValue(),"payments");
+  assert.equal(await page.locator('select[name="due"]').inputValue(),"today");
+  await page.setViewportSize({width:360,height:800});
+  assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
+  if(process.env.VISUAL_CHECK) await page.screenshot({path:".next/tasks-mobile.png"});
+  await page.setViewportSize({width:1400,height:920});
+  await page.locator('a[href="/sales/prospects/'+prospect.id+'"]').waitFor();
+  await page.getByText("No matching orders in this period.").waitFor();
+  await page.locator(".dashboard-stats a").filter({hasText:"Prospects"}).click();
+  await page.waitForURL(/sales\/prospects\?from=.*to=.*status=converted/);
+  await page.locator('tbody a[href="/sales/prospects/'+prospect.id+'"]').waitFor();
+  await page.goto(origin+"/dashboard?record=orders&search=SO-PRIOR&seller="+priorSale.ownerId);
+  await page.getByText("No recent records.").waitFor();
+  await page.getByRole("button",{name:"Reset",exact:true}).click();
+  await page.waitForURL(url=>url.pathname==="/dashboard" && !url.search);
+  assert.equal(await dashboardSelect("Order status").inputValue(),"");
+  console.log("Salesperson dashboard filters, search, record isolation and reset passed");
+  await page.goto(origin+"/orders");
+  await page.getByRole("heading",{name:"Orders",exact:true}).waitFor();
+  assert.equal(await orderStaff.count(),0);
+  await page.goto(origin+"/orders/staff/"+priorSale.ownerId);
+  assert.equal(await page.getByRole("heading",{name:/Orders .*sales-one/}).count(),0);
+  assert.equal(await page.locator("main tbody tr").count(),0);
+  await page.goto(origin+"/sales/activities?seller="+priorSale.ownerId);
+  await page.getByRole("heading",{name:"My activity history"}).waitFor();
+  assert.equal(await staffActivity.count(),0);
+  await feed.getByText("Converted prospect to lead").waitFor();
+  assert.equal(await page.getByRole("combobox",{name:"Staff member"}).count(),0);
+  assert.equal(await feed.getByText("sales-one",{exact:true}).count(),0);
+  await page.goto(origin+"/sales/activities?activity=orders&seller="+priorSale.ownerId);
+  await page.getByText(/No activity matches/).waitFor();
+  await page.goto(origin+"/sales/activities/staff/"+priorSale.ownerId);
+  assert.equal(await feed.count(),0);
+  assert.equal(await page.getByRole("heading",{name:"sales-one"}).count(),0);
   await page.request.post(origin + "/api/auth/sign-out", { ...options, data: {} });
   assert.equal((await recover()).ok(), false);
   const reset = await page.request.post(origin + "/api/auth/request-password-reset", {

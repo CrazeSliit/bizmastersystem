@@ -3,9 +3,13 @@ import type { Tx } from "./identity.ts";
 import { Amount, decimal } from "./pricing.ts";
 import { check } from "./admin.ts";
 
-// Use only the orders already returned by the caller's scoped, paginated list.
-export async function orderPayments(tx: Tx, organizationId: string, orders: WorkRecord[]) {
-  const asOf = new Date();
+type PaymentOrder = Pick<WorkRecord, "id" | "fields" | "amount" | "status">;
+export async function orderPayments(
+  tx: Tx,
+  organizationId: string,
+  orders: PaymentOrder[],
+  asOf = new Date(),
+) {
   const invoices = orders.length
     ? await tx.workRecord.findMany({
         where: {
@@ -67,6 +71,71 @@ export async function orderPayments(tx: Tx, organizationId: string, orders: Work
                 : "unpaid";
     return { advance, received, due: status === "cancelled" ? null : due, status };
   });
+}
+
+export function emptyOrderTotals() {
+  return {
+    count: 0,
+    value: new Amount(0),
+    advances: new Amount(0),
+    advanceCount: 0,
+    received: new Amount(0),
+    full: new Amount(0),
+    fullCount: 0,
+    due: new Amount(0),
+    dueCount: 0,
+  };
+}
+export type OrderTotals = ReturnType<typeof emptyOrderTotals>;
+
+// Keep the same payment rules as each order row, across all matching pages.
+export async function orderTotals(
+  tx: Tx,
+  organizationId: string,
+  where: Prisma.WorkRecordWhereInput,
+) {
+  const all = emptyOrderTotals();
+  const sellers = new Map<string, OrderTotals>();
+  const asOf = new Date();
+  const batch = 500;
+  let after: string | undefined;
+  while (true) {
+    const orders: (PaymentOrder & { ownerId: string })[] = await tx.workRecord.findMany({
+      where: {
+        AND: [where],
+        organizationId,
+        kind: "orders",
+        id: after ? { gt: after } : undefined,
+      },
+      orderBy: { id: "asc" },
+      take: batch,
+      select: { id: true, ownerId: true, fields: true, status: true, amount: true },
+    });
+    const payments = await orderPayments(tx, organizationId, orders, asOf);
+    orders.forEach((order, i) => {
+      const seller = sellers.get(order.ownerId) ?? emptyOrderTotals();
+      sellers.set(order.ownerId, seller);
+      const payment = payments[i];
+      for (const sum of [all, seller]) {
+        sum.count++;
+        if (payment.due === null) continue;
+        const value = order.amount?.toString() ?? 0;
+        sum.value = sum.value.plus(value);
+        sum.received = sum.received.plus(payment.received);
+        sum.advances = sum.advances.plus(payment.advance);
+        if (payment.advance.gt(0)) sum.advanceCount++;
+        if (payment.status === "paid_in_full") {
+          sum.fullCount++;
+          sum.full = sum.full.plus(value);
+        }
+        sum.due = sum.due.plus(payment.due);
+        if (payment.due.gt(0)) sum.dueCount++;
+      }
+    });
+    if (orders.length < batch) break;
+    after = orders[orders.length - 1].id;
+  }
+  return { all, sellers };
 }
 
 export async function billable(tx: Tx, source: Pick<WorkRecord, "id" | "organizationId">) {

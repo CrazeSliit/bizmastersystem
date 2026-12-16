@@ -1,6 +1,8 @@
 import { CollectionProgress } from "./collection-progress";
+import { ActivityHistory } from "./activity-history";
+import { OrderStaff, orderStaffScope, OrderSummary } from "./order-staff";
 import { targetProgress } from "@/lib/performance";
-import { orderPayments } from "@/lib/invoicing";
+import { orderPayments, orderTotals } from "@/lib/invoicing";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Temporal } from "@js-temporal/polyfill";
@@ -15,7 +17,7 @@ import {
   stageSuggestions,
   suggestionSize,
 } from "@/lib/followups";
-import { isSalesperson } from "@/lib/permissions";
+import { isOrgAdmin, isSalesperson } from "@/lib/permissions";
 import { UserSearch, Target, FileText, Wallet, ListChecks } from "lucide-react";
 import { modules, recordPath, editable, requiredReason, displayStage } from "@/lib/modules";
 import { scope, visible, localTime, assignable, type Values } from "@/lib/records";
@@ -692,7 +694,10 @@ function StageFollowups({
     </Card>
   );
 }
-async function List({ member, kind, params: query, mode }: View & { mode?: string }) {
+async function List({ member, kind, params: query, mode, seller }: View & {
+  mode?: string;
+  seller?: { id: string; displayName: string };
+}) {
   const mod = modules[kind];
   const db = getDb();
   const zone = member.organization.timezone;
@@ -711,6 +716,7 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
   const followups = kind === "followups" ? await followupTabs(member, query, dueAt) : null;
   const params = followups ? { ...query, section: followups.current.key } : query;
   const base = filters({ member, kind, params });
+  if (seller) base.ownerId = seller.id;
   const finance = ["invoices", "payments", "credit-notes"].includes(kind);
   const period = params.period && (Object.hasOwn(periods, params.period) || params.period === "custom")
     ? params.period : "all";
@@ -726,7 +732,8 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
     select: { id: true, displayName: true, normalizedEmail: true },
     orderBy: { displayName: "asc" },
   }) : [];
-  const quoteDates = adminQuotes && (params.from || params.to)
+  const filterCreated = adminQuotes || (isSalesperson(member) && ["quotes", "prospects"].includes(kind));
+  const quoteDates = filterCreated && (params.from || params.to)
     ? dateRange(zone, "custom", params.from || params.to, params.to || params.from) : undefined;
   if (adminQuotes && params.seller) {
     base.createdBy = creators.find(person => person.id === params.seller)?.id ?? { in: [] };
@@ -756,7 +763,7 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
       : calendar
         ? { dueAt: "asc" as const }
         : { createdAt: "desc" as const };
-  const [total, rows, groups] = await Promise.all([
+  const [total, rows, groups, orderSummary] = await Promise.all([
     db.workRecord.count({ where }),
     db.workRecord.findMany({
       where,
@@ -766,6 +773,7 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
       orderBy: [sort, { id: "asc" }],
     }),
     db.workRecord.groupBy({ by: ["status"], where, _count: true, _sum: { amount: true } }),
+    kind === "orders" ? orderTotals(db,member.organizationId,where) : null,
   ]);
   const payments = kind === "orders" ? await orderPayments(db, member.organizationId, rows) : [];
   const progress = kind === "targets" ? await Promise.all(rows.map(row => targetProgress(db,member,row))) : [];
@@ -789,7 +797,7 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
     <>
       <Heading
         title={
-          board
+          seller ? "Orders · " + seller.displayName : board
             ? kind === "leads"
               ? "Sales Stages"
               : "Project board"
@@ -805,6 +813,11 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
             : undefined
         }
       >
+        {(seller || mode === "all") && (
+          <Link className="secondary" href={params.staff ? "/orders?staff="+encodeURIComponent(params.staff) : "/orders"}>
+            Back to salespeople
+          </Link>
+        )}
         {kind === "customers" && orgAccess(member, "customers.create") && (
           <Link href="/customers/import" className="secondary">
             Import CSV
@@ -858,10 +871,11 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
       )}
       <Card title={kind === "followups" && !calendar ? "Scheduled follow-ups" : undefined}>
         <Filter
-          key={adminQuotes || finance ? JSON.stringify(params) : followups?.current.key}
+          key={filterCreated || finance ? JSON.stringify(params) : followups?.current.key}
           params={params}
-          clearHref={followups ? "?section=" + followups.current.key : undefined}
+          clearHref={followups ? "?section=" + followups.current.key : seller && params.staff ? "?staff="+encodeURIComponent(params.staff) : undefined}
         >
+          {seller && params.staff && <input type="hidden" name="staff" value={params.staff}/>}
           {followups && <input type="hidden" name="section" value={followups.current.key} />}
           {range && <PeriodFields periods={{ all: "All time", ...periods }} period={period} start={range.start} end={range.end} />}
           {kind === "payments" && (
@@ -871,8 +885,8 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
                 <option value={method} key={method}>{label(method)}</option>)}
             </select>
           )}
-          {adminQuotes && <>
-            <SellerFilter people={creators} initialId={params.seller} label="Created by" />
+          {filterCreated && <>
+            {adminQuotes && <SellerFilter people={creators} initialId={params.seller} label="Created by" />}
             <label>From<input type="date" name="from" defaultValue={params.from} /></label>
             <label>To<input type="date" name="to" defaultValue={params.to} /></label>
           </>}
@@ -909,13 +923,17 @@ async function List({ member, kind, params: query, mode }: View & { mode?: strin
               defaultValue={params.month ?? Temporal.Now.plainDateISO(zone).toString().slice(0, 7)}
             />
           )}
-          {!isSalesperson(member) && (
+          {!seller && !isSalesperson(member) && (
             <label className="check">
               <input type="checkbox" name="mine" defaultChecked={!!params.mine} />
               Mine
             </label>
           )}
         </Filter>
+        {orderSummary && <section aria-label="Order payment totals">
+          <OrderSummary totals={orderSummary.all}/>
+          <small>Total received includes advances. Paid in full shows the value of fully paid orders.</small>
+        </section>}
         {range && <>
           {range.error && <p role="alert" className="error">{range.error}</p>}
           <small>Filtered by effective date, or creation date for unposted records. Invoice balances include all payments and credits to date.</small>
@@ -1040,6 +1058,24 @@ export async function Records({
       </>
     );
   if (extra) notFound();
+  if (kind === "orders" && (!item || item === "staff" || item === "all")) {
+    const browse = isOrgAdmin(member) && orgAccess(member,"users.view") && orgAccess(member,"orders.view");
+    if (!item && browse) return <OrderStaff member={member} params={params}/>;
+    if (item && !browse) notFound();
+    if (item === "all" && !operation) return <List {...view} mode="all"/>;
+    if (item === "staff") {
+      if (!operation || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(operation)) notFound();
+      const seller = await getDb().user.findFirst({
+        where: {...orderStaffScope(member),id:operation},
+        select: {id:true,displayName:true},
+      });
+      if (!seller) notFound();
+      return <List {...view} seller={seller}/>;
+    }
+  }
+  if (kind === "activities" && item === "staff" && operation)
+    return <ActivityHistory member={member} params={params} staffId={operation} />;
+  if (kind === "activities" && !item) return <ActivityHistory member={member} params={params} />;
   if (!item || ["board", "pipeline", "calendar"].includes(item)) return <List {...view} mode={item} />;
   if (kind === "activities" && item === "new") redirect(recordPath(kind));
   if (item === "new") return <Editor {...view} />;

@@ -14,16 +14,23 @@ if (process.env.BIZMASTER_LOCAL_SEEDS || !process.env.DATABASE_URL)
 
 // Keep the password-bearing seed outside the repository and OneDrive.
 const folder = join(process.env.LOCALAPPDATA || homedir(), "Bizmaster");
-const path = join(folder, "main-users.seed.json");
+const demo = process.argv.includes("--demo");
+const profiles = demo
+  ? [
+      { email: "demo.admin@bizmaster.test", name: "Demo Admin", role: "System administrator" },
+      { email: "demo.sales@bizmaster.test", name: "Demo Sales", role: "Salesperson" },
+    ]
+  : localUsers;
+const path = join(folder, demo ? "demo-logins.json" : "main-users.seed.json");
 mkdirSync(folder, { recursive: true, mode: 0o700 });
 const db = getDb();
 try {
-  const emails = localUsers.map(({ email }) => email);
+  const emails = profiles.map(({ email }) => email);
   if (!existsSync(path)) {
     const inUse = await db.user.count({ where: { normalizedEmail: { in: emails } } });
     if (inUse || (await db.identity.count({ where: { email: { in: emails } } })))
       throw new Error("Seed addresses already in use");
-    const entries = localUsers.map(({ email, role, team }) => ({
+    const entries = profiles.map(({ email, role, team }) => ({
       email,
       password: randomBytes(24).toString("base64url"),
       role,
@@ -43,7 +50,7 @@ try {
     .length(emails.length)
     .parse(JSON.parse(readFileSync(path, "utf8")));
   const entries = await Promise.all(
-    localUsers.map(async (profile) => {
+    profiles.map(async (profile) => {
       const entry = seed.find((e) => e.email === profile.email);
       if (!entry) throw new Error("Missing seed entry");
       return { ...profile, ...entry, hash: await hashPassword(entry.password) };
@@ -123,7 +130,7 @@ try {
             branchId,
             targetUserRoleAssignmentId: grant.id,
             requestId: randomUUID(),
-            action: "setup.main_user",
+            action: demo ? "setup.demo_user" : "setup.main_user",
             outcome: "success",
           },
         });
@@ -143,7 +150,7 @@ try {
     if (!hash || !(await verifyPassword({ hash, password })))
       throw new Error("Stored password changed");
   }
-  console.log("All four password hashes verified.");
+  console.log("Verified", entries.length, "password hashes.");
 } catch (error) {
   console.error("Main seed failed. Existing credentials were not reset.", error.code || error.name);
   process.exitCode = 1;

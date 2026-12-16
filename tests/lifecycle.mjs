@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { commercialWrite, balance } from "../lib/commerce.ts";
-import { orderPayments } from "../lib/invoicing.ts";
+import { orderPayments, orderTotals } from "../lib/invoicing.ts";
 import { crmWrite, assign } from "../lib/records.ts";
 import { serial } from "../lib/transaction.ts";
 import { runNext } from "../lib/jobs.ts";
@@ -422,6 +422,11 @@ export async function lifecycle(db) {
   assert.equal(advanceSummary.status, "partially_paid");
   assert.equal(advanceSummary.advance.toString(), "400");
   assert.equal(advanceSummary.due.toString(), "800");
+  const paymentTotals = async () => (await orderTotals(db,organizationId,{id:delivery.id})).all;
+  const depositSummary = await paymentTotals();
+  assert.equal(depositSummary.advances.toString(),"400");
+  assert.equal(depositSummary.due.toString(),"800");
+  assert.equal(depositSummary.fullCount,0);
   assert.equal(handed.status, "handed_over");
   const [collections] = await sellerCollections(db, administrator, salesperson.id);
   assert.equal(Number(collections.advances), 400);
@@ -535,6 +540,12 @@ export async function lifecycle(db) {
   );
   assert.equal((await fetchRow(collection.id)).status, "completed");
   assert.equal((await balance(db, bill)).due.toString(), "0");
+  const finalSummary = await paymentTotals();
+  assert.equal(finalSummary.advances.toString(),"400");
+  assert.equal(finalSummary.received.toString(),"1200");
+  assert.equal(finalSummary.full.toString(),"1200");
+  assert.equal(finalSummary.fullCount,1);
+  assert.equal(finalSummary.dueCount,0);
   console.log("Customer acceptance, advance, shared project and salesperson collection passed");
   const second = await db.user.create({
     data: {
