@@ -7,6 +7,8 @@ const eslintConfig = defineConfig([
   ...nextTs,
   // Override default ignores of eslint-config-next.
   globalIgnores([
+    // Locally generated IDE hooks are not part of the workspace application.
+    ".github/modernize/.runtime/**",
     // Default ignores of eslint-config-next:
     ".next/**",
     "lib/generated/prisma/**",

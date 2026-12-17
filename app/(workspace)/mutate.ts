@@ -50,7 +50,7 @@ export async function mutate(_previous: { error: string }, form: FormData) {
       return { error: "This record changed. Reload it before saving." };
     return { error: "Unable to save. Check the details and retry." };
   }
-  if (form.get("action") === "comment" && form.get("kind") === "followups" && form.has("inlineNote")) {
+  if (form.get("action") === "comment" && form.has("inlineNote")) {
     revalidatePath(path);
     refresh();
     return { error: "" };

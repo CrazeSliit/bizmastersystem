@@ -7,6 +7,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Temporal } from "@js-temporal/polyfill";
 import { getDb } from "@/lib/db";
+import { uuid } from "@/lib/admin";
 import { can, orgAccess, type Member } from "@/lib/access";
 import { ImportCustomers } from "./import";
 import { ProductName } from "./product-name";
@@ -24,7 +25,9 @@ import { UserSearch, Phone } from "lucide-react";
 import { FollowupCategories } from "./followup-categories";
 import { canMonitor, dashboardSalespeople } from "./monitoring";
 import { ProspectPie, prospectSourceFilters } from "./prospect-sources";
-import { modules, recordLabel, recordPath, editable, requiredReason, displayStage } from "@/lib/modules";
+import {
+  modules, recordLabel, recordPath, editable, requiredReason, displayStage, prospectName, prospectTitles,
+} from "@/lib/modules";
 import { scope, visible, localTime, assignable, type Values } from "@/lib/records";
 import type { WorkRecord, Prisma } from "@/lib/generated/prisma/client";
 import {
@@ -43,7 +46,7 @@ import {
 import { Form } from "./controls";
 import { Document, ExtraFields, ProjectTasks, OrderPayment, DeliveryPlan } from "./commercial";
 import { divisions } from "@/lib/operations";
-import { Conversation, FollowupNote } from "./conversation";
+import { Conversation, inlineNotes } from "./conversation";
 import { money } from "@/lib/pricing";
 import { dateRange, periods } from "@/lib/metrics";
 import { PeriodFields } from "./period-fields";
@@ -133,6 +136,26 @@ export async function Choices({
     />
   );
 }
+function ProspectNameFields({ row }: { row?: WorkRecord }) {
+  const salutation = (row?.fields as Values | undefined)?.salutation;
+  return (
+    <div className="prospect-name">
+      <Field
+        name="salutation"
+        label="Title"
+        options={prospectTitles.map((title) => [title, title])}
+        value={salutation ?? ""}
+      />
+      <Field
+        name="title"
+        label="Person or company"
+        value={row && prospectName(row.title, salutation)}
+        required
+      />
+    </div>
+  );
+}
+
 async function Editor({ member, kind, params, row, direct = false }: { row?: WorkRecord; direct?: boolean } & View) {
   if (!can(member, kind + (row ? ".update" : ".create"))) redirect("/403");
   const mod = modules[kind];
@@ -146,7 +169,7 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
           <Form action="save" back={recordPath(kind)}>
             <input type="hidden" name="kind" value={kind} />
             <input type="hidden" name="priority" value="normal" />
-            <Field name="title" label="Person or company" required />
+            <ProspectNameFields />
             <Field name="phone" label="Phone (optional)" type="tel" />
             <Field {...source} options={source.options?.map((value) => [value, label(value)])} />
           </Form>
@@ -160,18 +183,18 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
     values.terms =
       "This quote is valid through the date shown above. It covers the products, services and quantities listed. We will quote any additional work separately for your approval.";
   }
-  const initialSource = kind === "quotes" && !direct && !row && params.source &&
-    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(params.source)
-    ? (await quoteSources(member, "", params.source))[0] : undefined;
+  const sourceId = uuid.safeParse(params.source).data;
+  const initialSource = kind === "quotes" && !direct && !row && sourceId
+    ? (await quoteSources(member, "", sourceId))[0] : undefined;
   const customers = direct && !row ? await getDb().workRecord.findMany({
     where: { ...scope(member, "customers"), status: "active" },
     select: { id: true, title: true, number: true },
     orderBy: { title: "asc" },
   }) : [];
   const linked =
-    kind === "followups" && !row && params.source && /^[a-f0-9-]{36}$/.test(params.source)
+    kind === "followups" && !row && sourceId
       ? await getDb().workRecord.findFirst({
-          where: { ...visible(member, mod.sources), id: params.source },
+          where: { ...visible(member, mod.sources), id: sourceId },
           select: { id: true, title: true, kind: true, number: true, status: true },
         })
       : null;
@@ -201,7 +224,7 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
       <Heading title={direct ? "New direct proposal" : (row ? "Edit " : "New ") + mod.singular} />
       <Card>
         <Form
-          key={[params.entry, params.source, params.template].join("-")}
+          key={[params.entry, sourceId, params.template].join("-")}
           action="save"
           back={direct ? directPath : recordPath(kind, row?.id)}
           label={direct ? "Save proposal" : "Save"}
@@ -213,7 +236,7 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
             <>
               <input type="hidden" name="channel" value="direct" />
               <h2>Customer</h2>
-              <DirectCustomer customers={customers} initialId={params.source} canCreate={can(member, "customers.create")} />
+              <DirectCustomer customers={customers} initialId={sourceId} canCreate={can(member, "customers.create")} />
               <h2>Proposal</h2>
             </>
           )}
@@ -226,7 +249,7 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
                   href={
                     "?template=" +
                     t.id +
-                    (params.source ? "&source=" + encodeURIComponent(params.source) : "")
+                    (sourceId ? "&source=" + sourceId : "")
                   }
                 >
                   {t.title}
@@ -237,17 +260,17 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
           <div className="grid2">
             {kind === "products" ? (
               <ProductName title={row?.title} category={values.category} team={values.operationsTeam} />
+            ) : kind === "prospects" ? (
+              <ProspectNameFields row={row} />
             ) : (
               <Field
                 name="title"
                 label={
                   direct ? "Proposal title" : kind === "customers"
                     ? "Display name"
-                    : kind === "prospects"
-                      ? "Person or company"
-                      : kind === "leads"
-                        ? "Opportunity"
-                        : "Title"
+                    : kind === "leads"
+                      ? "Opportunity"
+                      : "Title"
                 }
                 value={
                   row?.title ??
@@ -268,13 +291,13 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
                   value={linked.id}
                   options={[[linked.id, linked.number + " · " + linked.title]]}
                 />
-              ) : kind === "invoices" && params.source ? (
-                <input type="hidden" name="sourceId" value={params.source} />
+              ) : kind === "invoices" && sourceId ? (
+                <input type="hidden" name="sourceId" value={sourceId} />
               ) : (
                 <Choices
                   member={member}
                   kinds={mod.sources}
-                  value={params.source}
+                  value={sourceId}
                   title={
                     mod.sources.length === 1 ? label(modules[mod.sources[0]].singular) : "Related record"
                   }
@@ -283,8 +306,8 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
             {mod.fields
               .filter(
                 (f) =>
-                  kind !== "products" ||
-                  !["category", "project", "months", "operationsTeam"].includes(f.name),
+                  f.name !== "salutation" &&
+                  (kind !== "products" || !["category", "project", "months", "operationsTeam"].includes(f.name)),
               )
               .map((f) => (
                 <Field
@@ -304,7 +327,7 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
               <Field name="reason" label="Reason to keep a possible duplicate" />
             )}
           </div>
-          <ExtraFields member={member} kind={kind} row={row} sourceId={params.source} />
+          <ExtraFields member={member} kind={kind} row={row} sourceId={sourceId} />
           {["prospects", "leads"].includes(kind) && can(member, "followups.create") && <FollowFields />}
           <p>Times use {member.organization.timezone}.</p>
           {!row && !direct && (
@@ -402,23 +425,50 @@ function Transition({ member, row, next }: { member: Member; row: WorkRecord; ne
 }
 async function followupSources(member: Member, ids: string[]) {
   const db = getDb();
-  const records = ids.length ? await db.workRecord.findMany({
-    where: { ...visible(member, modules.followups.sources), id: { in: ids } },
-    select: { id: true, number: true, kind: true, status: true, fields: true, customerId: true },
-  }) : [];
-  const customerIds = records.flatMap((r) => r.customerId ? [r.customerId] : []);
-  const customers = customerIds.length ? await db.workRecord.findMany({
-    where: { ...scope(member, "customers"), id: { in: customerIds } },
-    select: { id: true, fields: true },
-  }) : [];
-  const contacts = new Map(customers.map(c => [c.id, c.fields as Values]));
-  return new Map(records.map(({ fields, customerId, ...record }) => {
-    const direct = fields as Values;
-    const customer = customerId ? contacts.get(customerId) : undefined;
-    const phone = customer?.consent === "no" || direct.consent === "no"
-      ? undefined : customer?.phone || direct.phone;
-    return [record.id, { ...record, phone }];
-  }));
+  const records = ids.length
+    ? await db.workRecord.findMany({
+        where: { ...visible(member, modules.followups.sources), id: { in: ids } },
+        select: {
+          id: true,
+          number: true,
+          title: true,
+          kind: true,
+          status: true,
+          fields: true,
+          customerId: true,
+        },
+      })
+    : [];
+  return recordContacts(member, records);
+}
+
+async function recordContacts(
+  member: Member,
+  records: Pick<WorkRecord, "id" | "number" | "title" | "kind" | "status" | "fields" | "customerId">[],
+) {
+  const customerIds = records.flatMap((r) => (r.customerId ? [r.customerId] : []));
+  const customers = customerIds.length
+    ? await getDb().workRecord.findMany({
+        where: { ...scope(member, "customers"), id: { in: customerIds } },
+        select: { id: true, title: true, fields: true },
+      })
+    : [];
+  const contacts = new Map(customers.map((c) => [c.id, { name: c.title, fields: c.fields as Values }]));
+  return new Map(
+    records.map(({ id, number, kind, status, title, fields, customerId }) => {
+      const direct = fields as Values;
+      const customer = customerId ? contacts.get(customerId) : undefined;
+      const customerName =
+        direct.customer ||
+        customer?.name ||
+        (kind === "prospects" || kind === "customers" ? title : undefined);
+      const phone =
+        customer?.fields.consent === "no" || direct.consent === "no"
+          ? undefined
+          : customer?.fields.phone || direct.phone;
+      return [id, { id, number, kind, status, phone, customerName }];
+    }),
+  );
 }
 
 function relatedLink(source?: Pick<WorkRecord, "id" | "kind" | "number" | "status">) {
@@ -735,10 +785,12 @@ function StageFollowups({
   params,
   items,
   sources,
+  notes,
   page,
 }: Pick<View, "member" | "params"> & {
   items: Awaited<ReturnType<typeof stageSuggestions>>;
   sources: Awaited<ReturnType<typeof followupSources>>;
+  notes: Awaited<ReturnType<typeof inlineNotes>>;
   page: number;
 }) {
   if (!items.length && page === 1) return null;
@@ -747,49 +799,59 @@ function StageFollowups({
     <Card title="Next steps">
       {items.length === 0 && <p>No unscheduled follow-ups for these stages.</p>}
       <div className="stage-list">
-        {items.slice(0, suggestionSize).map((item) => (
-          <div className="stage-item" key={item.id}>
-            <div>
-              <div className="row">
-                <strong>{label(modules[item.kind].singular)}</strong>
-                <Badge status={displayStage(item.kind, item.status)} />
-              </div>
-              <Link href={recordPath(item.kind, item.id)}>
-                {item.number} · {item.title}
-              </Link>
-              <CallLink phone={sources.get(item.id)?.phone} />
-            </div>
-            <div>
-              {item.outstanding && <strong>Outstanding · {money(item.outstanding)}</strong>}
-              <strong>{item.action}</strong>
-              <p>
-                {item.owner.displayName}
-                {item.dueAt &&
-                  " · " +
-                    (item.kind === "quotes" ? "Valid through " : "Target date ") +
-                    item.dueAt.toLocaleDateString("en-GB", {
-                      dateStyle: "medium",
-                      timeZone: member.organization.timezone,
-                    })}
-              </p>
-            </div>
-            {item.outstanding ? (
-              <Link className="secondary" href={recordPath(item.kind, item.id)}>
-                Record payment
-              </Link>
-            ) : (
-              can(member, "followups.create") && (
-                <Link
-                  className="secondary"
-                  href={"/followups/new?source=" + item.id}
-                  aria-label={"Schedule follow-up for " + item.number}
-                >
-                  Schedule
+        {items.slice(0, suggestionSize).map((item) => {
+          const contact = sources.get(item.id);
+          return (
+            <div className="stage-item" key={item.id}>
+              <div>
+                <div className="row">
+                  <strong>{label(modules[item.kind].singular)}</strong>
+                  <Badge status={displayStage(item.kind, item.status)} />
+                </div>
+                <Link href={recordPath(item.kind, item.id)}>
+                  {item.number}
+                  {contact?.customerName !== item.title && " · " + item.title}
                 </Link>
-              )
-            )}
-          </div>
-        ))}
+                {contact?.customerName && (
+                  <div>
+                    <small>Customer name</small> <strong>{contact.customerName}</strong>
+                  </div>
+                )}
+                <CallLink phone={contact?.phone} />
+              </div>
+              <div>
+                {item.outstanding && <strong>Outstanding · {money(item.outstanding)}</strong>}
+                <strong>{item.action}</strong>
+                <p>
+                  {item.owner.displayName}
+                  {item.dueAt &&
+                    " · " +
+                      (item.kind === "quotes" ? "Valid through " : "Target date ") +
+                      item.dueAt.toLocaleDateString("en-GB", {
+                        dateStyle: "medium",
+                        timeZone: member.organization.timezone,
+                      })}
+                </p>
+              </div>
+              {notes.get(item.id)}
+              {item.outstanding ? (
+                <Link className="secondary" href={recordPath(item.kind, item.id)}>
+                  Record payment
+                </Link>
+              ) : (
+                can(member, "followups.create") && (
+                  <Link
+                    className="secondary"
+                    href={"/followups/new?source=" + item.id}
+                    aria-label={"Schedule follow-up for " + item.number}
+                  >
+                    Schedule
+                  </Link>
+                )
+              )}
+            </div>
+          );
+        })}
       </div>
       {(page > 1 || items.length > suggestionSize) && (
         <div className="between">
@@ -808,10 +870,11 @@ async function List({ member, kind, params: query, mode, seller }: View & {
   const db = getDb();
   const zone = member.organization.timezone;
   const calendar = mode === "calendar";
+  const invalidMonth = calendar && !!query.month && !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(query.month);
   const month = calendar
-    ? Temporal.PlainDate.from(
-        (query.month || Temporal.Now.plainDateISO(zone).toString().slice(0, 7)) + "-01",
-      )
+    ? query.month && !invalidMonth
+      ? Temporal.PlainDate.from(query.month + "-01")
+      : Temporal.Now.plainDateISO(zone).with({ day: 1 })
     : null;
   const dueFilter = kind === "followups" && !calendar ? followupDates(query, zone) : null;
   const dueAt = month
@@ -848,13 +911,15 @@ async function List({ member, kind, params: query, mode, seller }: View & {
     orderBy: { displayName: "asc" },
   }) : [];
   const filterCreated = adminQuotes || (isSalesperson(member) && kind === "quotes");
-  const prospectPeriod = params.period ? period : params.from || params.to ? "custom" : "month";
+  const prospectPeriod = params.period === "all" || period !== "all"
+    ? period
+    : params.from || params.to ? "custom" : "month";
   const prospectDates = kind === "prospects"
     ? dateRange(zone, prospectPeriod, params.from || params.to, params.to || params.from)
     : null;
   if (prospectDates && prospectPeriod !== "all") {
     base.createdAt = prospectDates.window;
-    if (!params.period && !prospectDates.error) {
+    if (!params.period && prospectPeriod === "custom" && !prospectDates.error) {
       if (!params.from) base.createdAt = { lt: prospectDates.window.lt };
       if (!params.to) base.createdAt = { gte: prospectDates.window.gte };
     }
@@ -919,32 +984,16 @@ async function List({ member, kind, params: query, mode, seller }: View & {
     Promise.all(sourceCards.map(({ filter }) => db.workRecord.count({ where: filter }))),
   ]);
   const total = selectedSource ? sourceCounts[sourceCards.indexOf(selectedSource)] : allSourcesTotal;
-  const taskIds = followups ? rows.map(row => row.id) : [];
-  const [notes, writable] = taskIds.length ? await Promise.all([
-    db.workRecord.findMany({
-      where: { ...scope(member, "followups"), id: { in: taskIds } },
-      select: {
-        id: true,
-        comments: {
-          select: { id: true, body: true, createdAt: true, author: { select: { displayName: true } } },
-          orderBy: { createdAt: "desc" },
-          take: 1,
-        },
-      },
-    }),
-    db.workRecord.findMany({
-      where: { ...scope(member, "followups", "update"), id: { in: taskIds } },
-      select: { id: true },
-    }),
-  ]) : [[], []];
-  const latestNotes = new Map(notes.map(task => [task.id, task.comments[0]]));
-  const writableTasks = new Set(writable.map(task => task.id));
-  const payments = kind === "orders" ? await orderPayments(db, member.organizationId, rows) : [];
+  const steps = followups?.items.slice(0, suggestionSize) ?? [];
+  const [notes, sources, payments] = await Promise.all([
+    inlineNotes(member, followups || kind === "orders" ? [...rows, ...steps] : []),
+    kind === "orders" ? recordContacts(member, rows) : followupSources(member, followups ? [
+      ...rows.flatMap(row => row.sourceId ? [row.sourceId] : []),
+      ...steps.map(item => item.id),
+    ] : []),
+    kind === "orders" ? orderPayments(db, member.organizationId, rows) : [],
+  ]);
   const progress = kind === "targets" ? await Promise.all(rows.map(row => targetProgress(db,member,row))) : [];
-  const sources = await followupSources(member, followups ? [
-    ...rows.flatMap(row => row.sourceId ? [row.sourceId] : []),
-    ...followups.items.slice(0, suggestionSize).map(item => item.id),
-  ] : []);
   const other = (
     {
       leads: "sales/pipeline",
@@ -1107,12 +1156,12 @@ async function List({ member, kind, params: query, mode, seller }: View & {
             ...dueFilter?.retained,
             ...(followups.seller ? { seller: followups.seller } : {}),
             ...(params.mine ? { mine: "on" } : {}),
-            ...(calendar && params.month ? { month: params.month } : {}),
+            ...(calendar && params.month && !invalidMonth ? { month: params.month } : {}),
           }}
         />
       )}
       {followups && !calendar && !dueAt && (
-        <StageFollowups member={member} params={params} items={followups.items} sources={sources} page={followups.page} />
+        <StageFollowups member={member} params={params} items={followups.items} sources={sources} notes={notes} page={followups.page} />
       )}
       <Card title={kind === "followups" && !calendar ? "Scheduled follow-ups" : undefined}>
         {selectedSource && (
@@ -1170,12 +1219,12 @@ async function List({ member, kind, params: query, mode, seller }: View & {
               <option key={s}>{s}</option>
             ))}
           </select>
-          {calendar && (
+          {month && (
             <input
               name="month"
               type="month"
               aria-label="Month"
-              defaultValue={params.month ?? Temporal.Now.plainDateISO(zone).toString().slice(0, 7)}
+              defaultValue={month.toString().slice(0, 7)}
             />
           )}
           {!seller && !followups?.seller && !isSalesperson(member) && (
@@ -1185,6 +1234,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
             </label>
           )}
         </Filter>}
+        {invalidMonth && <p role="alert" className="error">Invalid month. Showing this month instead.</p>}
         {orderSummary && <section aria-label="Order payment totals">
           <OrderSummary totals={orderSummary.all}/>
           <small>Total received includes advances. Paid in full shows the value of fully paid orders.</small>
@@ -1226,11 +1276,12 @@ async function List({ member, kind, params: query, mode, seller }: View & {
             </div>
             <RecordClock start={kind === "prospects" || followups ? Temporal.Now.instant().epochMilliseconds : undefined}>
             <Table
-              className={followups ? "followup-records" : undefined}
+              className={followups ? "followup-records" : kind === "orders" ? "order-records" : undefined}
               columns={[
                 "Record",
                 "Status",
-                ...(followups ? ["Time remaining", "Latest note"] : []),
+                ...(followups ? ["Time remaining"] : []),
+                ...(followups || kind === "orders" ? ["Customer name", "Latest note"] : []),
                 ...(kind === "orders" ? ["Payment status", "Order total", "Advance", "Total received", "Balance due"] : []),
                 ...(kind === "followups" ? ["Related stage"] : []),
                 ...(adminQuotes ? ["Customer", "Created by"] : []),
@@ -1258,8 +1309,9 @@ async function List({ member, kind, params: query, mode, seller }: View & {
                   <Badge key={r.id} status={displayStage(kind, r.status)} />,
                   ...(followups ? ["—"] : []),
                 ]),
-                ...(followups ? [
-                  <FollowupNote key={r.id} row={r} latest={latestNotes.get(r.id)} zone={zone} write={writableTasks.has(r.id)} />,
+                ...(followups || kind === "orders" ? [
+                  sources.get(followups ? r.sourceId ?? "" : r.id)?.customerName ?? "—",
+                  notes.get(r.id),
                 ] : []),
                 ...(kind === "orders" ? [
                   <Badge key={r.id} status={payments[index].status} />,
@@ -1319,7 +1371,7 @@ export async function Records({
     path === "sales/pipeline" ? ["pipeline"] : slug.slice(modules[kind].path.split("/").length);
   if (isSalesperson(member)) {
     if (kind === "leads" && (item === "pipeline" || item === "board")) notFound();
-    if (kind === "activities" && item && !/^[a-f0-9-]{36}$/.test(item)) notFound();
+    if (kind === "activities" && item && !uuid.safeParse(item).success) notFound();
   }
   const view = { kind, member, params };
   if (kind === "customers" && item === "import" && orgAccess(member, "customers.create"))
@@ -1338,7 +1390,7 @@ export async function Records({
     if (item && !browse) notFound();
     if (item === "all" && !operation) return <List {...view} mode="all"/>;
     if (item === "staff") {
-      if (!operation || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(operation)) notFound();
+      if (!operation || !uuid.safeParse(operation).success) notFound();
       const seller = await getDb().user.findFirst({
         where: {...orderStaffScope(member),id:operation},
         select: {id:true,displayName:true},
@@ -1353,7 +1405,7 @@ export async function Records({
   if (!item || ["board", "pipeline", "calendar"].includes(item)) return <List {...view} mode={item} />;
   if (kind === "activities" && item === "new") redirect(recordPath(kind));
   if (item === "new") return <Editor {...view} />;
-  if (!/^[a-f0-9-]{36}$/.test(item)) notFound();
+  if (!uuid.safeParse(item).success) notFound();
   const row = await getDb().workRecord.findFirst({ where: { ...scope(member, kind), id: item } });
   if (!row) notFound();
   if (operation === "edit") return <Editor {...view} row={row} />;

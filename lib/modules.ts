@@ -32,6 +32,17 @@ const priority = field("priority", "Priority", ["normal", "high", "low"], true);
 const phone = field("phone", "Phone", "tel");
 const email = field("email", "Email", "email");
 const notes = field("notes", "Notes", "textarea");
+export const prospectTitles = [
+  "Mr.", "Mrs.", "Miss", "Ms.", "Dr.", "Prof.", "Rev.", "Ven.", "Hon.",
+];
+
+export function prospectName(title: string, salutation?: string) {
+  if (!salutation) return title;
+  const first = title.split(" ", 1)[0];
+  const normalize = (word: string) => word.toLowerCase().replace(/\.$/, "");
+  return normalize(first) === normalize(salutation) ? title.slice(first.length).trimStart() : title;
+}
+
 const contactFields = [
   field("contact", "Contact name"),
   phone,
@@ -82,6 +93,7 @@ export const modules: Record<string, Module> = {
     initial: "new",
     money: true,
     fields: [
+      field("salutation", "Title", prospectTitles),
       source,
       field("sourceDetails", "Source details", "textarea"),
       ...contactFields,

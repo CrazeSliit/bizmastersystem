@@ -3,6 +3,7 @@ import { Analytics, Dashboard } from "../reporting";
 import Link from "next/link";
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
+import { uuid } from "@/lib/admin";
 import { requireMember } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { Bell, Search, Plus } from "lucide-react";
@@ -84,7 +85,7 @@ async function Workspace(props: PageProps<"/[...slug]">) {
     ["admin", "profile", "notifications"].includes(base) &&
     !(base === "admin" && ["templates", "policies"].includes(section))
   ) {
-    if (item && item !== "new" && !/^[0-9a-f-]{36}$/.test(item)) notFound();
+    if (item && item !== "new" && !uuid.safeParse(item).success) notFound();
     content = <Admin member={member} slug={slug} params={params} />;
   } else content = <Records member={member} slug={slug} params={params} />;
   return (

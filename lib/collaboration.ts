@@ -5,6 +5,14 @@ import { z } from "zod";
 import { check, InputError } from "./admin.ts";
 import { target, type Context, type Values } from "./records.ts";
 import { recordPath } from "./modules.ts";
+import { can, isSalesperson, type Member } from "./permissions.ts";
+
+// Salespeople can collect payments and leave notes on their own orders, but cannot edit them.
+export function commentAction(member: Member, kind: string) {
+  return kind === "orders" && isSalesperson(member) && can(member, "orders.create")
+    ? "create"
+    : "update";
+}
 
 export async function imageData(file: File) {
   check(
@@ -38,7 +46,8 @@ export async function imageData(file: File) {
 }
 export async function collaborate(ctx: Context, form: FormData) {
   const input = Object.fromEntries(form) as Values;
-  const row = await target(ctx, input.kind, input);
+  const action = input.action === "comment" ? commentAction(ctx.member, input.kind) : "update";
+  const row = await target(ctx, input.kind, input, action);
   const { tx, member, request } = ctx;
   const base = { organizationId: member.organizationId, recordId: row.id };
   if (input.action === "comment") {

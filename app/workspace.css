@@ -834,20 +834,27 @@ table:has(.prospect-age[data-time="Elapsed"]) th:last-child,
   .prospect-sources a:nth-child(5) { grid-column: 1 / -1; }
   .prospect-sources a { font-size: 14px; }
 }
+:is(.followup-records, .order-records) td[data-label="Customer name"],
+.order-records td:first-child {
+  min-width: 145px;
+  max-width: 220px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 640px) {
-  .followup-records,
-  .followup-records tbody {
+  :is(.followup-records, .order-records),
+  :is(.followup-records, .order-records) tbody {
     display: block;
     white-space: normal;
   }
-  .followup-records thead {
+  :is(.followup-records, .order-records) thead {
     position: absolute;
     clip-path: inset(50%);
     width: 1px;
     height: 1px;
     overflow: hidden;
   }
-  .followup-records tr {
+  :is(.followup-records, .order-records) tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
@@ -855,14 +862,17 @@ table:has(.prospect-age[data-time="Elapsed"]) th:last-child,
     padding: 14px 0;
     border-top: 1px solid var(--edge);
   }
-  .followup-records td {
+  :is(.followup-records, .order-records) td {
     padding: 0;
     border: 0;
     overflow-wrap: anywhere;
   }
-  .followup-records td:nth-child(n+3) { grid-column: 1 / -1; }
+  :is(.followup-records, .order-records) td:nth-child(n+3) { grid-column: 1 / -1; }
+  :is(.followup-records, .order-records) td[data-label="Customer name"],
+  .order-records td:first-child { min-width: 0; max-width: none; }
   .followup-records td:nth-child(3) { white-space: nowrap; }
-  .followup-records td:nth-child(n+4)::before {
+  .followup-records td:nth-child(n+4)::before,
+  .order-records td:nth-child(n+3)::before {
     content: attr(data-label) " · ";
     color: var(--sub);
   }
@@ -936,7 +946,7 @@ table:has(.prospect-age[data-time="Elapsed"]) th:last-child,
 }
 .stage-item {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
   align-items: center;
   gap: 18px;
   padding-block: 14px;
@@ -946,21 +956,33 @@ table:has(.prospect-age[data-time="Elapsed"]) th:last-child,
 .stage-item > div {
   display: grid;
   gap: 6px;
+  min-width: 0;
 }
+.stage-item .followup-note { width: 100%; }
 .stage-item .badge {
   text-transform: capitalize;
   background: var(--pale);
   color: var(--action);
 }
-@media (max-width: 800px) {
+@media (max-width: 960px) {
   .stage-item {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
 }
 .new-prospect {
   width: min(100%, 540px);
   justify-self: center;
+}
+.prospect-name {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(105px, 26%) minmax(0, 1fr);
+  align-items: end;
+  gap: 12px;
+}
+@media (max-width: 380px) {
+  .prospect-name { grid-template-columns: minmax(0, 1fr); }
 }
 .new-prospect form > .row {
   margin-top: 4px;

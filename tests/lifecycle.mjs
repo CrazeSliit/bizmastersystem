@@ -5,7 +5,7 @@ import { orderPayments, orderTotals } from "../lib/invoicing.ts";
 import { crmWrite, assign } from "../lib/records.ts";
 import { serial } from "../lib/transaction.ts";
 import { runNext } from "../lib/jobs.ts";
-import { imageData } from "../lib/collaboration.ts";
+import { collaborate, imageData } from "../lib/collaboration.ts";
 import { adminWrite } from "../lib/admin.ts";
 import { scope } from "../lib/records.ts";
 import { Temporal } from "@js-temporal/polyfill";
@@ -571,12 +571,24 @@ export async function lifecycle(db) {
   assert.equal(await scheduled(seller, "leads", task.id), 0);
   assert.equal(await db.workRecord.count({ where: { ...scope(seller, "quotes"), id: untaxed.id } }), 0);
   assert.equal(await db.workRecord.count({ where: { ...scope(seller, "orders"), id: delivery.id } }), 0);
+  const otherOrder = await fetchRow(delivery.id);
+  const noteForm = new FormData();
+  for (const [name, value] of Object.entries({
+    kind: "orders", action: "comment", id: otherOrder.id, version: otherOrder.version, body: "Denied",
+  })) noteForm.set(name, String(value));
+  await assert.rejects(
+    serial(db, (tx) => collaborate({ tx, member: seller, request: randomUUID() }, noteForm)),
+    { code: "P2025" },
+  );
   assert.deepEqual(await stageSuggestions(db, seller, 0, section("quotations")), []);
   const prospect = await save("prospects", {
+    salutation: "Mr.",
+    title: "Mr. Test prospects",
     source: "referral",
     sourceDetails: "Team referral",
     priority: "normal",
   });
+  assert.equal(prospect.title, "Mr. Test prospects");
   const assigned = await write({
     action: "assign",
     kind: "prospects",
@@ -596,6 +608,8 @@ export async function lifecycle(db) {
     [1, 2].map(() => move(contacted, "converted", { title: "Separate lead", amount: "100" }, seller)),
   );
   assert.equal(converted.filter((r) => r.status === "fulfilled").length, 1);
+  const convertedProspect = await fetchRow(prospect.id);
+  assert.equal((await fetchRow(convertedProspect.customerId)).title, "Mr. Test prospects");
   assert.equal(await db.workRecord.count({ where: { kind: "leads", sourceId: prospect.id } }), 1);
   assert.equal(await db.workRecord.count({ where: { ...scope(seller, "leads"), id: lead.id } }), 0);
   assert.equal(await db.workRecord.count({ where: { ...scope(seller, "packages"), id: bundle.id } }), 1);

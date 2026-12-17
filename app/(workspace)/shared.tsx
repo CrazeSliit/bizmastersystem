@@ -151,6 +151,14 @@ export function Pager({ params, total }: { params: Params; total: number }) {
   const size = pageSize(params);
   const offset = skip(params);
   const link = (page: number) => "?" + new URLSearchParams({ ...params, page: String(page) }).toString();
+  if (offset > 0 && offset >= total) {
+    return (
+      <div className="between">
+        <p>No records on this page.</p>
+        <Link href={link(1)}>First page</Link>
+      </div>
+    );
+  }
   return (
     <div className="between">
       <p>

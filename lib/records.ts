@@ -6,7 +6,7 @@ import { z } from "zod";
 import { can, grants, orgAccess, type Member } from "./permissions.ts";
 import { activeMember } from "./member.ts";
 import { check, InputError, text, uuid, version } from "./admin.ts";
-import { modules, recordPath, editable, requiredReason } from "./modules.ts";
+import { modules, recordPath, editable, requiredReason, prospectName, prospectTitles } from "./modules.ts";
 import type { Tx } from "./identity.ts";
 import type { WorkRecord, Prisma } from "./generated/prisma/client.ts";
 
@@ -344,7 +344,11 @@ async function follow(ctx: Context, record: WorkRecord, input: Values) {
 async function checkDuplicate(
   { tx, member }: Context, kind: string, title: string, fields: Values, reason?: string, id?: string,
 ) {
-  const matches: Prisma.WorkRecordWhereInput[] = [{ title: { equals: title, mode: "insensitive" } }];
+  // Changing a prospect's title should not bypass the existing name check.
+  const names = kind === "prospects"
+    ? { in: [title, ...prospectTitles.map((prefix) => prefix + " " + title)] }
+    : { equals: title };
+  const matches: Prisma.WorkRecordWhereInput[] = [{ title: { ...names, mode: "insensitive" } }];
   for (const key of ["email", "phone"])
     if (fields[key]) matches.push({ fields: { path: [key], equals: fields[key] } });
   const duplicate = await tx.workRecord.findFirst({
@@ -380,7 +384,11 @@ export async function crmWrite(ctx: Context, form: FormData) {
     const row = input.id ? await target(ctx, kind, input) : null;
     check(!row || editable(kind, row.status), "This record is locked.");
     const fields = parseFields(kind, form);
-    const title = text.parse(input.title);
+    const submitted = text.parse(input.title);
+    const name = prospectName(submitted, fields.salutation);
+    const title = fields.salutation ? fields.salutation + " " + name : name;
+    check(name.length > 0, "Enter a name after the title.");
+    check(title.length <= 255, "Keep the title and name within 255 characters.");
     const dueAt = fields.due ? localTime(fields.due, zone) : null;
     const effectiveAt = fields.occurred ? localTime(fields.occurred, zone) : null;
     check(!effectiveAt || effectiveAt <= new Date(), "Use a follow-up for a future activity.");
@@ -393,7 +401,7 @@ export async function crmWrite(ctx: Context, form: FormData) {
       if (row) check(row.dueAt?.getTime() === dueAt.getTime(), "Use Reschedule to change the due date.");
     }
     if (kind === "prospects" || kind === "customers")
-      await checkDuplicate(ctx, kind, title, fields, input.reason, row?.id);
+      await checkDuplicate(ctx, kind, name, fields, input.reason, row?.id);
     const source = !row && mod.sources ? await sourceFor(ctx, input, mod.sources) : null;
     check(source?.status !== "archived", "Choose an active record.");
     const customerId = source?.kind === "customers" ? source.id : source?.customerId;

@@ -1,10 +1,60 @@
 import { getDb } from "@/lib/db";
+import { commentAction } from "@/lib/collaboration";
+import { scope, visible } from "@/lib/records";
+import type { Member } from "@/lib/access";
 import { Form } from "./controls";
 import { Field, Card, date } from "./shared";
 import type { WorkRecord } from "@/lib/generated/prisma/client";
 
-export function FollowupNote({ row, latest, write, zone }: {
-  row: WorkRecord;
+export async function inlineNotes(member: Member, records: Pick<WorkRecord, "id" | "kind">[]) {
+  const notes = new Map<string, React.ReactNode>();
+  if (!records.length) return notes;
+  const db = getDb();
+  const id = { in: records.map((row) => row.id) };
+  const kinds = [...new Set(records.map((row) => row.kind))];
+  const [rows, writable] = await Promise.all([
+    db.workRecord.findMany({
+      where: { ...visible(member, kinds), id },
+      select: {
+        id: true,
+        kind: true,
+        fields: true,
+        version: true,
+        comments: {
+          select: { id: true, body: true, createdAt: true, author: { select: { displayName: true } } },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+        },
+      },
+    }),
+    db.workRecord.findMany({
+      where: { id, OR: kinds.map((kind) => scope(member, kind, commentAction(member, kind))) },
+      select: { id: true },
+    }),
+  ]);
+  const canWrite = new Set(writable.map((row) => row.id));
+  for (const row of rows) {
+    notes.set(
+      row.id,
+      <RecordNote
+        key={row.id}
+        row={row}
+        latest={row.comments[0]}
+        write={canWrite.has(row.id)}
+        zone={member.organization.timezone}
+      />,
+    );
+  }
+  return notes;
+}
+
+function RecordNote({
+  row,
+  latest,
+  write,
+  zone,
+}: {
+  row: Pick<WorkRecord, "id" | "kind" | "version" | "fields">;
   latest?: { id: string; body: string; createdAt: Date; author: { displayName: string } };
   write: boolean;
   zone: string;
@@ -12,18 +62,28 @@ export function FollowupNote({ row, latest, write, zone }: {
   const { notes, outcome } = row.fields as Record<string, string>;
   return (
     <div className="followup-note">
-      {outcome && <p><strong>Outcome</strong> {outcome}</p>}
+      {outcome && (
+        <p>
+          <strong>Outcome</strong> {outcome}
+        </p>
+      )}
       {latest ? (
         <div>
           <p>{latest.body}</p>
-          <small>{latest.author.displayName} · {date(latest.createdAt, zone)}</small>
+          <small>
+            {latest.author.displayName} · {date(latest.createdAt, zone)}
+          </small>
         </div>
-      ) : notes ? <p>{notes}</p> : !outcome && <small>No notes yet</small>}
+      ) : notes ? (
+        <p>{notes}</p>
+      ) : (
+        !outcome && <small>No notes yet</small>
+      )}
       {write && (
         <details key={latest?.id ?? "new"}>
           <summary>Add note</summary>
           <Form action="comment" id={row.id} version={row.version} label="Save note">
-            <input type="hidden" name="kind" value="followups" />
+            <input type="hidden" name="kind" value={row.kind} />
             <input type="hidden" name="inlineNote" value="1" />
             <label>
               What happened?

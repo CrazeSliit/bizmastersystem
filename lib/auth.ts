@@ -53,7 +53,7 @@ function configure() {
               where: memberWhere(session.userId),
               select: { id: true },
             });
-            if (!member) return false;
+            return member ? undefined : false;
           },
         },
       },

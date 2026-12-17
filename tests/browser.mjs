@@ -17,6 +17,7 @@ import { symmetricDecrypt } from "better-auth/crypto";
 import { getDb } from "../lib/db.ts";
 import { bootstrap, seedTempAdmin } from "../scripts/bootstrap.mjs";
 import { activeMember, temporaryAdminEmail } from "../lib/member.ts";
+import { prospectTitles } from "../lib/modules.ts";
 import { lifecycle } from "./lifecycle.mjs";
 const password = randomBytes(22).toString("hex");
 const port = 55869;
@@ -144,7 +145,11 @@ try {
     assert.equal(await image.getAttribute("src"), "/" + file);
   }
   await page.emulateMedia({ colorScheme: "light" });
-  page.on("pageerror", (e) => console.error(e.message.slice(0, 160)));
+  const pageErrors = [];
+  const trackErrors = (tab) => tab.on("pageerror", (error) => {
+    pageErrors.push(error.message.slice(0, 160));
+  });
+  trackErrors(page);
   page.on("response", (r) => {
     if (r.status() >= 400) console.log(r.status(), new URL(r.url()).pathname);
   });
@@ -216,8 +221,13 @@ try {
     await page
       .locator("main form :is(input, select, textarea):visible")
       .evaluateAll((fields) => fields.map((field) => field.name)),
-    ["title", "phone", "source"],
+    ["salutation", "title", "phone", "source"],
   );
+  const prospectTitle = page.getByRole("combobox", { name: "Title", exact: true });
+  assert.equal(await prospectTitle.inputValue(), "");
+  const titleOptions = await prospectTitle.locator("option").allTextContents();
+  assert.deepEqual(titleOptions, ["None", ...prospectTitles]);
+  await prospectTitle.selectOption("Dr.");
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/prospect-mobile.png" });
   await page.locator("[name=title]").fill("Test customer");
@@ -226,12 +236,27 @@ try {
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.getByText("Changes saved.").waitFor();
   const prospect = await db.workRecord.findFirstOrThrow({
-    where: { kind: "prospects", title: "Test customer" },
+    where: { kind: "prospects", title: "Dr. Test customer" },
   });
-  assert.deepEqual(prospect.fields, { source: "observation", priority: "normal", phone: "+1 (202) 555-0148" });
+  assert.deepEqual(prospect.fields, {
+    salutation: "Dr.", source: "observation", priority: "normal", phone: "+1 (202) 555-0148",
+  });
+  await page.getByRole("heading", { name: "Dr. Test customer" }).waitFor();
   await page.goto(origin + "/followups");
   await page.getByText("Make first contact").waitFor();
   assert.equal(await page.locator(".stage-item .followup-call").getAttribute("href"), "tel:+12025550148");
+  const prospectStep = page.locator(".stage-item:visible").filter({ hasText: prospect.number });
+  await prospectStep.getByText("Dr. Test customer", { exact: true }).waitFor();
+  async function saveInlineNote(container, body) {
+    const before = page.url();
+    await container.getByText("Add note", { exact: true }).click();
+    await container.getByLabel("What happened?").fill(body);
+    await container.getByRole("button", { name: "Save note" }).click();
+    await container.getByText(body, { exact: true }).waitFor();
+    assert.equal(page.url(), before);
+  }
+  await saveInlineNote(prospectStep, "Call after lunch");
+  if (process.env.VISUAL_CHECK) await prospectStep.screenshot({ path: ".next/prospect-step.png" });
   const categories = page.getByRole("navigation", { name: "Follow-up categories" });
   for (const name of ["Prospecting", "Leads", "Quotations", "Payments"])
     assert.equal(await categories.getByRole("link", { name: new RegExp(name) }).count(), 1);
@@ -246,6 +271,8 @@ try {
   assert.match(await page.locator('input[name="title"]').inputValue(), /Make first contact/);
   await page.setViewportSize({ width: 1400, height: 920 });
   await page.goto(origin + "/sales/prospects/new");
+  await prospectTitle.selectOption("Miss");
+  if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/prospect-title.png" });
   await page.locator("[name=title]").fill("Test customer");
   await page.getByRole("combobox", { name: "Source" }).selectOption("contact");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -253,6 +280,13 @@ try {
   assert.equal(await db.workRecord.count({ where: { kind: "prospects" } }), 1);
   await page.getByRole("link", { name: "Open existing prospect" }).click();
   await page.waitForURL(origin + "/sales/prospects/" + prospect.id);
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  assert.equal(await prospectTitle.inputValue(), "Dr.");
+  assert.equal(await page.getByRole("textbox", { name: "Person or company" }).inputValue(), "Test customer");
+  await prospectTitle.selectOption("");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("heading", { name: "Test customer", exact: true }).waitFor();
+  console.log("Optional prospect titles, duplicate detection and editing passed");
   const clickTransition = async (label) => {
     await page
       .locator("summary")
@@ -332,8 +366,22 @@ try {
   await page.getByRole("columnheader", { name: "Advance", exact: true }).waitFor();
   const fullOrder = page.locator("tbody tr").filter({has:page.getByText("LKR 400.00", {exact:true})});
   await fullOrder.locator('[data-state="paid_in_full"]').first().waitFor();
-  assert.equal(await fullOrder.first().locator("td").nth(6).textContent(), "LKR 0.00");
+  assert.equal(await fullOrder.first().locator('td[data-label="Balance due"]').textContent(), "LKR 0.00");
+  await page.getByRole("columnheader", { name: "Customer name" }).waitFor();
+  await page.getByRole("columnheader", { name: "Latest note" }).waitFor();
   assert((await page.locator("main tbody tr").allTextContents()).every(row=>row.includes("sales-one")));
+  const orderSummary = page.locator('article dl[aria-label="Payment summary"]:visible');
+  const previewAmount = (label) =>
+    orderSummary.locator("div").filter({ has: page.getByText(label, { exact: true }) }).locator("dd").innerText();
+  const settledOrder = await db.workRecord.findFirstOrThrow({
+    where: { kind: "orders", status: "completed", fields: { path: ["advanceReceived"], equals: "400.00" } },
+  });
+  await page.goto(origin + "/orders/" + settledOrder.id + "/preview");
+  assert.equal(await previewAmount("Order total"), "LKR 1,200.00");
+  assert.equal(await previewAmount("Advance paid"), "LKR 400.00");
+  assert.equal(await previewAmount("Other payments"), "LKR 800.00");
+  assert.equal(await previewAmount("Balance due"), "LKR 0.00");
+  await page.goto(origin + "/orders/staff/" + settledOrder.ownerId);
   await page.getByRole("link",{name:"Back to salespeople"}).click();
   await orderStaff.waitFor();
   await page.getByRole("link",{name:"All orders",exact:true}).click();
@@ -381,6 +429,7 @@ try {
   });
   await recentQuotes.getByRole("link", { name: "Preview" }).first().waitFor();
   const quotesPage = await browser.newPage({ storageState: await page.context().storageState() });
+  trackErrors(quotesPage);
   try {
     const list = await recentQuotes.getByRole("link", { name: /View all matching/ }).getAttribute("href");
     await quotesPage.goto(origin + list);
@@ -555,6 +604,31 @@ try {
     assert.equal(await page.getByText("Unable to load this page").count(), 0, route);
     assert.equal(await page.getByText("Page unavailable").count(), 0, route);
   }
+  for (const calendar of ["followups", "renewals"]) {
+    await page.goto(origin + "/" + calendar + "/calendar?month=2026-13");
+    await page.getByText("Invalid month. Showing this month instead.").waitFor();
+    const month = page.getByLabel("Month", { exact: true });
+    assert.match(await month.inputValue(), /^\d{4}-(0[1-9]|1[0-2])$/);
+    await page.goto(origin + "/" + calendar + "/calendar?month=2024-02");
+    assert.equal(await month.inputValue(), "2024-02");
+  }
+  const malformedId = "-".repeat(36);
+  for (const path of ["/orders/", "/admin/users/"]) {
+    await page.goto(origin + path + malformedId);
+    await page.getByRole("heading", { name: "Page unavailable" }).waitFor();
+  }
+  for (const path of ["/invoices/new", "/followups/new"]) {
+    await page.goto(origin + path + "?source=" + malformedId);
+    assert.equal(await page.getByRole("combobox", { name: "Related record" }).inputValue(), "");
+  }
+  await page.goto(origin + "/sales/prospects?period=unknown&status=converted&page=999");
+  assert.equal(await page.getByLabel("Period", { exact: true }).inputValue(), "month");
+  await page.getByText("No records on this page.").waitFor();
+  await page.getByRole("link", { name: "First page" }).click();
+  await page.waitForURL(url => url.searchParams.get("page") === "1");
+  assert.equal(new URL(page.url()).searchParams.get("status"), "converted");
+  await page.getByRole("link", { name: new RegExp(prospect.number) }).waitFor();
+  console.log("Calendar defaults, invalid links and pagination recovery passed");
   await page.goto(origin + "/catalog/products/new");
   await page.getByLabel("Product or service name").fill("Brand Strategy");
   assert.equal(await page.getByLabel("Operations team").inputValue(), "Creative Forge");
@@ -629,6 +703,7 @@ try {
   assert.equal(officer.assignments[0].teamId, officer.memberships[0].teamId);
   assert.equal(officer.memberships[0].team.name, "Tech Hub");
   const staffPage = await browser.newPage();
+  trackErrors(staffPage);
   staffPage.setDefaultTimeout(8000);
   try {
     const staffPost = (path, data) => staffPage.request.post(origin + "/api/auth/" + path, { ...options, data });
@@ -1082,14 +1157,10 @@ try {
   assert.match(await taskRow("Late").getByRole("timer").innerText(), /Overdue/);
   assert.equal(await taskRow("Done").getByRole("timer").count(), 0);
   const upcoming = taskRow("Upcoming");
+  assert.equal(await upcoming.locator('td[data-label="Customer name"]').innerText(), "Test customer");
   assert.equal(await upcoming.getByRole("link",{name:/^Call /}).getAttribute("href"), "tel:+12025550148");
-  const noteURL = page.url();
   for (const note of ["Customer asked for a callback", "Confirmed a meeting for Friday"]) {
-    await upcoming.getByText("Add note", {exact:true}).click();
-    await upcoming.getByLabel("What happened?").fill(note);
-    await upcoming.getByRole("button", {name:"Save note"}).click();
-    await upcoming.locator("p").filter({hasText:note}).waitFor();
-    assert.equal(page.url(), noteURL);
+    await saveInlineNote(upcoming, note);
     assert.equal(await taskRow("Late").getByText(note).count(), 0);
   }
   await page.reload();
@@ -1167,6 +1238,7 @@ try {
     }
     const title = repeat ? "Repeat order" : "Direct service";
     await proposal.getByLabel("Proposal title").fill(title);
+    if (!repeat) await proposal.locator('[name="advance"]').fill("25");
     await proposal.locator('[name="due"]').fill(customValidity);
     await proposal.locator('[name="terms"]').fill("Service and setup");
     await proposal.locator('[name="product"]').selectOption(service.id);
@@ -1189,6 +1261,13 @@ try {
     assert.equal(order.ownerId,testUser.id);
     assert.equal(order.customerId,buyerId);
     assert.equal(order.sourceId,saved.id);
+    if (!repeat) {
+      await page.getByRole("link", { name: "Print preview" }).click();
+      assert.equal(await previewAmount("Required advance"), "LKR 300.00");
+      assert.equal(await previewAmount("Advance paid"), "LKR 0.00");
+      assert.equal(await previewAmount("Balance due"), "LKR 1,200.00");
+      await page.getByRole("link", { name: "Back to record" }).click();
+    }
     if (repeat) await page.getByRole("button",{name:"Use full balance"}).click();
     else await page.getByLabel("Advance received (LKR)").fill("400");
     await page.getByLabel("Payment method").selectOption("cash");
@@ -1196,6 +1275,36 @@ try {
     page.once("dialog", dialog => dialog.accept());
     await page.getByRole("button",{name:"Record advance and send to Operations"}).click();
     await page.getByRole("heading",{name:"Payment summary"}).waitFor();
+    await page.getByRole("link", { name: "Print preview" }).click();
+    await page.waitForURL(origin + "/orders/" + order.id + "/preview");
+    assert.equal(await previewAmount("Advance paid"), repeat ? "LKR 1,200.00" : "LKR 400.00");
+    assert.equal(await previewAmount("Balance due"), repeat ? "LKR 0.00" : "LKR 800.00");
+    assert.equal(await orderSummary.getByText("Other payments").count(), 0);
+    if (!repeat) {
+      await page.emulateMedia({ media: "print" });
+      assert(await orderSummary.getByText("LKR 800.00").isVisible());
+      if (process.env.VISUAL_CHECK) await page.getByRole("article").screenshot({ path: ".next/order-preview.png" });
+      await page.emulateMedia({ media: "screen" });
+      await page.goto(origin + "/orders?q=" + order.number);
+      const orderRow = page.locator(".order-records:visible tbody tr").filter({ hasText: order.number });
+      assert.equal(await orderRow.locator('td[data-label="Customer name"]').innerText(), directCustomerName);
+      const orderNote = "Customer will pay on delivery";
+      await saveInlineNote(orderRow, orderNote);
+      if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/order-list.png" });
+      await page.setViewportSize({ width: 360, height: 800 });
+      assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+      if (process.env.VISUAL_CHECK) await orderRow.screenshot({ path: ".next/order-row-mobile.png" });
+      await page.setViewportSize({ width: 1400, height: 920 });
+      await page.goto(origin + "/followups?section=payments");
+      const paymentStep = page.locator(".stage-item:visible").filter({ hasText: order.number });
+      await paymentStep.getByText(directCustomerName, { exact: true }).waitFor();
+      await paymentStep.getByText(orderNote, { exact: true }).waitFor();
+      if (process.env.VISUAL_CHECK) await paymentStep.screenshot({ path: ".next/payment-step.png" });
+      await page.goto(origin + "/orders/" + order.id + "/preview");
+      await orderSummary.waitFor();
+      assert.equal(await page.getByText(orderNote).count(), 0);
+      console.log("Customer names, inline order notes and payment follow-ups passed");
+    }
     await directMenu.click();
     const directRow = page.locator("tbody:visible tr").filter({hasText:title});
     await directRow.getByText(repeat ? "paid in full" : "partially paid",{exact:true}).waitFor();
@@ -1286,6 +1395,7 @@ try {
   assert.equal((await page.request.post(endpoint, resetRequest)).status(), 200);
   assert.equal((await page.request.post(endpoint, resetRequest)).ok(), false);
   console.log("Protected navigation and sign-out passed");
+  assert.deepEqual(pageErrors, [], "Uncaught browser errors");
 } finally {
   await browser?.close();
   server?.kill();

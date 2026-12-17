@@ -303,7 +303,11 @@ export async function Document({
     return <QuotePreview row={row} lines={lines} organization={member.organization} />;
   const orderPreview = preview && row.kind === "orders";
   const showDocument = lines.length > 0 || orderPreview;
-  const dateLabel = orderPreview ? "Quote valid through" : row.kind === "quotes" ? "Valid through" : "Due";
+  const dateLabel = orderPreview
+    ? "Quote valid through"
+    : row.kind === "quotes"
+      ? "Valid through"
+      : "Due";
   const values = row.kind === "invoices" && row.status === "issued" ? await balance(db, row) : null;
   const receipt = row.kind === "payments" && ["posted", "reconciled", "reversed"].includes(row.status);
   const credit = row.kind === "credit-notes" && row.status === "issued";
@@ -344,18 +348,20 @@ export async function Document({
           </p>
           {fields.customer && <strong>{fields.customer}</strong>}
           {fields.address && <p>{fields.address}</p>}
-          {lines.length > 0 && <Table
-            columns={["Description", "Units", "Price", "Discount", "Net", "Tax", "Total"]}
-            rows={lines.map((l) => [
-              l.description,
-              l.quantity + " " + l.unit,
-              l.price.toFixed(2),
-              l.discount.add(l.allocated).toFixed(2),
-              l.net.toFixed(2),
-              l.tax.toFixed(2),
-              l.total.toFixed(2),
-            ])}
-          />}
+          {lines.length > 0 && (
+            <Table
+              columns={["Description", "Units", "Price", "Discount", "Net", "Tax", "Total"]}
+              rows={lines.map((l) => [
+                l.description,
+                l.quantity + " " + l.unit,
+                l.price.toFixed(2),
+                l.discount.add(l.allocated).toFixed(2),
+                l.net.toFixed(2),
+                l.tax.toFixed(2),
+                l.total.toFixed(2),
+              ])}
+            />
+          )}
           {orderPreview ? (
             <OrderPreviewTotals row={row} />
           ) : (
