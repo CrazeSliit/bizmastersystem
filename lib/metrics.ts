@@ -72,11 +72,13 @@ export function dateRange(timezone: string, key: string, from?: string, to?: str
   };
 }
 
+type SalesOwners = string | { in: string[] };
+
 // Select sales by booking date, then deduct all payments and credits posted to date.
 export async function periodReceivables(
   member: Member,
   window: ReturnType<typeof dateRange>["window"],
-  ownerId?: string,
+  ownerId?: SalesOwners,
 ) {
   const db = getDb();
   const { organizationId } = member;
@@ -129,22 +131,54 @@ export async function periodReceivables(
   return { gross, receipts, adjustments, due: gross.minus(receipts).minus(adjustments) };
 }
 
+export async function totalSales(
+  member: Member,
+  window: ReturnType<typeof dateRange>["window"],
+  ownerId?: string,
+) {
+  const orders = await getDb().workRecord.aggregate({
+    where: {
+      ...scope(member, "orders"),
+      ownerId,
+      effectiveAt: window,
+      status: { not: "cancelled" },
+    },
+    _sum: { amount: true },
+  });
+  return money(orders._sum.amount ?? 0);
+}
+
 export async function metrics(
   member: Member,
   period: string,
   range = dateRange(member.organization.timezone, period),
+  context?: "dashboard" | { ownerId: SalesOwners; receivables: ReturnType<typeof periodReceivables> },
 ) {
   const db = getDb();
+  const sales = context === "dashboard" ? undefined : context;
   const { start, end, window } = range;
   const href = (kind: string, report: string, all = false) =>
     can(member, "reports.view")
       ? "/reports/" + report + (all ? "" : "?end=" + end + "&start=" + start)
       : recordPath(kind);
   const cards = [];
-  if (can(member, "orders.view")) {
+  const showOrders = can(member, "orders.view");
+  if (showOrders && context === "dashboard") {
+    cards.push({
+      name: "Total sales",
+      value: await totalSales(member, window),
+      explanation: "Confirmed orders including tax",
+      href: href("orders", "sales-summary"),
+    });
+  } else if (showOrders) {
     const net = await db.documentLine.aggregate({
       where: {
-        document: { ...scope(member, "orders"), effectiveAt: window, status: { not: "cancelled" } },
+        document: {
+          ...scope(member, "orders"),
+          ownerId: sales?.ownerId,
+          effectiveAt: window,
+          status: { not: "cancelled" },
+        },
       },
       _sum: { net: true },
     });
@@ -157,7 +191,15 @@ export async function metrics(
   }
   if (can(member, "payments.view")) {
     const net = await db.allocationEvent.aggregate({
-      where: { payment: scope(member, "payments"), effectiveAt: window },
+      where: {
+        payment: scope(member, "payments"),
+        // Finance may post receipts on behalf of the salesperson who owns the sale.
+        invoice: sales ? {
+          organizationId: member.organizationId,
+          source: { kind: { in: ["orders", "renewals"] }, ownerId: sales.ownerId },
+        } : undefined,
+        effectiveAt: window,
+      },
       _sum: { amount: true },
     });
     cards.push({
@@ -168,7 +210,7 @@ export async function metrics(
     });
   }
   if (can(member, "invoices.view")) {
-    const { due } = await periodReceivables(member, window);
+    const { due } = await (sales?.receivables ?? periodReceivables(member, window));
     cards.push({
       name: "Receivables",
       value: money(due),
@@ -176,10 +218,15 @@ export async function metrics(
       href: href("invoices", "receivable-aging", true),
     });
   }
-  if (can(member, "leads.view")) {
+  if (context !== "dashboard" && can(member, "leads.view")) {
     const groups = await db.workRecord.groupBy({
       by: ["status"],
-      where: { ...scope(member, "leads"), effectiveAt: window, status: { in: ["won", "lost"] } },
+      where: {
+        ...scope(member, "leads"),
+        ownerId: sales?.ownerId,
+        effectiveAt: window,
+        status: { in: ["won", "lost"] },
+      },
       _count: true,
     });
     const wins = groups.find((g) => g.status === "won")?._count ?? 0;

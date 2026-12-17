@@ -50,6 +50,16 @@ export function dashboardFilters(params: Params, timezone: string) {
   return { period, range, statuses, stage, due, dueAt, now, today };
 }
 
+export function businessQuery({ period, range }: ReturnType<typeof dashboardFilters>, seller?: string) {
+  const query = new URLSearchParams({ period });
+  if (period === "custom") {
+    query.set("from", range.start);
+    query.set("to", range.end);
+  }
+  if (seller) query.set("seller", seller);
+  return query;
+}
+
 export function personalFilters(member: Member, params: Params) {
   const charts = [
     { kind: "prospects", label: "Prospect status" },
@@ -204,7 +214,7 @@ export function DashboardFilters({
           Showing {start} to {end}.{showLeads && " Sales stages show leads created in this period."}
           {showTasks && " Due dates filter open follow-ups."}
           {personal &&
-            " Status filters apply to their charts and recent records. Sales totals and win rate use the period only."}
+            " Status filters apply to their charts and recent records. Sales totals use the period only."}
         </small>
       </div>
     </>

@@ -21,8 +21,8 @@ import { RecordLink } from "./records";
 import { Print } from "./controls";
 import {
   ContactRound,
+  CircleDollarSign,
   FileText,
-  ShoppingBag,
   Wallet,
   ReceiptText,
   Target,
@@ -32,10 +32,9 @@ import { z } from "zod";
 import { AdminDashboard, canMonitor } from "./monitoring";
 
 const metricIcons = new Map([
-  ["Booked sales", ShoppingBag],
   ["Net collections", Wallet],
   ["Receivables", ReceiptText],
-  ["Win rate", Target],
+  ["Total sales", CircleDollarSign],
   ["Prospects", ContactRound],
   ["Quotations", FileText],
 ]);
@@ -304,7 +303,7 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
   const personal = isSalesperson(member) ? personalFilters(member, params) : undefined;
   const ownerId = personal ? member.id : undefined;
   const taskCategory = personal?.section ? scheduledSection(personal.section) : {};
-  const cards = await metrics(member, filters.period, filters.range);
+  const cards = await metrics(member, filters.period, filters.range, "dashboard");
   const statuses = await Promise.all(
     (personal?.charts.map((c) => c.kind) ?? ["quotes", "orders"])
       .filter((kind) => can(member, kind + ".view"))

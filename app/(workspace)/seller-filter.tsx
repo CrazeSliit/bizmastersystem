@@ -4,17 +4,19 @@ import { useId, useRef, useState } from "react";
 import { Search } from "lucide-react";
 
 type Seller = { id: string; displayName: string; normalizedEmail: string };
-const all = { id: "", displayName: "All staff", normalizedEmail: "" };
 
 export function SellerFilter({
   people,
   initialId,
   label = "Salesperson",
+  allLabel = "All staff",
 }: {
   people: Seller[];
   initialId?: string;
   label?: string;
+  allLabel?: string;
 }) {
+  const all = { id: "", displayName: allLabel, normalizedEmail: "" };
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [selected, setSelected] = useState(people.find((p) => p.id === initialId) ?? all);

@@ -1,5 +1,5 @@
 import { dashboardTasks, TaskPanel } from "./dashboard-tasks";
-import { periodReceivables } from "@/lib/metrics";
+import { periodReceivables, totalSales } from "@/lib/metrics";
 import { cashSeries, StatusRing, Trend } from "./charts";
 import { SellerFilter } from "./seller-filter";
 import Link from "next/link";
@@ -7,7 +7,7 @@ import { Banknote, CircleDollarSign, ClipboardList, ReceiptText } from "lucide-r
 import { can, orgAccess, type Member } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { currentGrant } from "@/lib/member";
-import { dashboardFilters, DashboardFilters } from "./dashboard-filters";
+import { businessQuery, dashboardFilters, DashboardFilters } from "./dashboard-filters";
 import { modules, recordPath, displayStage } from "@/lib/modules";
 import { Amount, money } from "@/lib/pricing";
 import { scope, visible } from "@/lib/records";
@@ -61,6 +61,27 @@ export function Bars({
   );
 }
 
+export async function dashboardSalespeople(organizationId: string) {
+  return getDb().user.findMany({
+    where: {
+      organizationId,
+      assignments: {
+        some: {
+          ...currentGrant(),
+          role: {
+            isSystem: true,
+            name: "Salesperson",
+            status: "active",
+            archivedAt: null,
+          },
+        },
+      },
+    },
+    select: { id: true, displayName: true, normalizedEmail: true },
+    orderBy: [{ displayName: "asc" }, { id: "asc" }],
+  });
+}
+
 export async function AdminDashboard({ member, params }: { member: Member; params: Params }) {
   const db = getDb();
   const {
@@ -77,25 +98,9 @@ export async function AdminDashboard({ member, params }: { member: Member; param
   const allFilters = new URLSearchParams(retained);
   if (kind) allFilters.set("activity", kind);
   if (query) allFilters.set("search", query);
-  const people = await db.user.findMany({
-    where: {
-      organizationId,
-      assignments: {
-        some: {
-          ...currentGrant(),
-          role: {
-            isSystem: true,
-            name: "Salesperson",
-            status: "active",
-            archivedAt: null,
-          },
-        },
-      },
-    },
-    select: { id: true, displayName: true, normalizedEmail: true },
-    orderBy: { displayName: "asc" },
-  });
+  const people = await dashboardSalespeople(organizationId);
   const ownerId = people.find((p) => p.id === params.seller)?.id;
+  const businessFilters = params.period || ownerId ? "?" + businessQuery(filters, ownerId) : "";
   const selected = people.filter((p) => !ownerId || p.id === ownerId);
   const quoteWhere = { ...scope(member, "quotes"), createdBy: ownerId, createdAt: window };
   const quoteList = (seller?: string) =>
@@ -128,6 +133,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
     quoteCounts,
     quotes,
     series,
+    salesTotal,
     { gross, receipts, due },
     followups,
     events,
@@ -170,6 +176,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
       take: 5,
     }),
     cashSeries(organizationId, timezone, ownerId, filters.range),
+    totalSales(member, window, ownerId),
     periodReceivables(member, window, ownerId),
     dashboardTasks(member, filters, ownerId),
     db.recordEvent.findMany({
@@ -240,11 +247,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
   };
   const cards = [
     { label: "New prospects", value: count("prospects"), icon: ClipboardList },
-    {
-      label: "Booked sales before tax",
-      value: money(series.booked),
-      icon: CircleDollarSign,
-    },
+    { label: "Total sales", value: salesTotal, icon: CircleDollarSign, note: "Including tax" },
     {
       label: "Net collections",
       value: money(series.collected),
@@ -255,6 +258,12 @@ export async function AdminDashboard({ member, params }: { member: Member; param
   return (
     <>
       <Heading title={"Welcome, " + member.displayName.split(" ")[0]}>
+        <Link
+          className="secondary"
+          href={"/dashboard/business-performance" + businessFilters}
+        >
+          Business Performance
+        </Link>
         {can(member, "prospects.create") && (
           <Link className="primary" href="/sales/prospects/new">
             New prospect
@@ -271,13 +280,14 @@ export async function AdminDashboard({ member, params }: { member: Member; param
         {query && <input type="hidden" name="search" value={query} />}
       </DashboardFilters>
       <div className="stats dashboard-stats">
-        {cards.map(({ label, value, icon: Icon }) => (
+        {cards.map(({ label, value, icon: Icon, note }) => (
           <div key={label} className="panel metric">
             <span>
               {label}
               <Icon aria-hidden="true" />
             </span>
             <strong>{value}</strong>
+            {note && <small>{note}</small>}
           </div>
         ))}
       </div>

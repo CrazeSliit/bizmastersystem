@@ -1,12 +1,15 @@
 ﻿import Link from "next/link";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Activity, ChartNoAxesCombined, ArrowLeft } from "lucide-react";
 import { can, type Member } from "@/lib/access";
 import { isSalesperson } from "@/lib/permissions";
 import { modules, recordLabel, recordPath, displayStage } from "@/lib/modules";
 import { metrics, periods, periodReceivables } from "@/lib/metrics";
 import { getDb } from "@/lib/db";
-import { scope } from "@/lib/records";
+import { scope, visible } from "@/lib/records";
+import { followupSections, openFollowups, scheduledSection } from "@/lib/followups";
+import { FollowupCategories } from "./followup-categories";
+import { emptyOrderTotals, orderTotals } from "@/lib/invoicing";
 import {
   Heading,
   Card,
@@ -17,9 +20,10 @@ import {
   skip,
   type Params,
 } from "./shared";
-import { Bars } from "./monitoring";
+import { Bars, canMonitor, dashboardSalespeople } from "./monitoring";
+import { SellerFilter } from "./seller-filter";
 import { money } from "@/lib/pricing";
-import { dashboardFilters, personalFilters } from "./dashboard-filters";
+import { businessQuery, dashboardFilters, personalFilters } from "./dashboard-filters";
 import { PeriodFields } from "./period-fields";
 import { StatusRing } from "./charts";
 import { ProspectPie, prospectSourceFilters } from "./prospect-sources";
@@ -33,19 +37,25 @@ export async function BusinessPerformance({
   member: Member;
   params: Params;
 }) {
-  if (!isSalesperson(member)) redirect("/403");
-
-  const back = (
-    <Link className="secondary" href={home}>
-      <ArrowLeft /> Business Performance
-    </Link>
-  );
+  const admin = canMonitor(member);
+  if (!admin && !isSalesperson(member)) redirect("/403");
+  const { organizationId } = member;
+  const filters = dashboardFilters(params, member.organization.timezone);
+  const { period, range } = filters;
+  const people = admin ? await dashboardSalespeople(organizationId) : [];
+  const seller = people.find((person) => person.id === params.seller);
+  if (admin && params.seller && !seller) notFound();
+  const selected = seller ? [seller] : people;
+  const ownerId = admin ? seller?.id ?? { in: people.map((p) => p.id) } : member.id;
+  const periodQuery = businessQuery(filters, seller?.id);
+  const retained = admin && (params.period || seller) ? "?" + periodQuery : "";
+  const viewLink = (view: string) => home + "?view=" + view + "&" + periodQuery;
 
   if (params.view !== "activity" && params.view !== "performance") {
     return (
       <>
         <Heading title="Business Performance">
-          <Link className="secondary" href="/dashboard">
+          <Link className="secondary" href={"/dashboard" + retained}>
             <ArrowLeft /> Dashboard
           </Link>
         </Heading>
@@ -53,54 +63,46 @@ export async function BusinessPerformance({
           className="panel business-frame"
           aria-label="Business Performance"
         >
-          <Link href={home + "?view=activity"}>
+          <Link href={viewLink("activity")}>
             <Activity /> Sales Activities
           </Link>
-          <Link href={home + "?view=performance"}>
+          <Link href={viewLink("performance")}>
             <ChartNoAxesCombined /> Sales Performance
           </Link>
         </section>
       </>
     );
   }
-  const { period, range } = dashboardFilters(
-    params,
-    member.organization.timezone,
-  );
-
   const db = getDb();
-  const { organizationId, id: ownerId } = member;
-
-  const periodQuery = new URLSearchParams({ period });
-  if (period === "custom") {
-    periodQuery.set("from", range.start);
-    periodQuery.set("to", range.end);
-  }
   const activity = params.view === "activity";
+  const sellerLink = (id: string) => {
+    const query = businessQuery(filters, id);
+    if (!activity) {
+      for (const key of ["project", "quotes", "orders"])
+        if (params[key]) query.set(key, params[key]);
+    }
+    return home + "?view=" + params.view + "&" + query;
+  };
   const heading = (
     <Heading title={activity ? "Sales Activities" : "Sales Performance"}>
       <Link
         className="secondary"
-        href={
-          home +
-          "?view=" +
-          (activity ? "performance" : "activity") +
-          "&" +
-          periodQuery
-        }
+        href={viewLink(activity ? "performance" : "activity")}
       >
         {activity ? "Sales Performance" : "Sales Activities"}
       </Link>
-      {back}
+      <Link className="secondary" href={home + retained}>
+        <ArrowLeft /> Business Performance
+      </Link>
     </Heading>
   );
   const periodFields = (
-    <PeriodFields
-      periods={periods}
-      period={period}
-      start={range.start}
-      end={range.end}
-    />
+    <>
+      {admin && (
+        <SellerFilter people={people} initialId={seller?.id} allLabel="All salespeople" />
+      )}
+      <PeriodFields periods={periods} period={period} start={range.start} end={range.end} />
+    </>
   );
   if (activity) {
     const kinds = [
@@ -118,13 +120,13 @@ export async function BusinessPerformance({
       createdAt: range.window,
     });
 
-    const [groups, sourceCounts] = await Promise.all([
+    const showFollowups = kinds.includes("followups");
+    const [counts, sourceCounts, followupRows, openTabs] = await Promise.all([
       db.workRecord.groupBy({
-        by: ["kind", "status"],
+        by: ["ownerId", "kind", "status"],
         where: {
-          organizationId,
+          ...visible(member, kinds),
           ownerId,
-          kind: { in: kinds },
           NOT: { kind: "prospects", status: "converted" },
           createdAt: range.window,
         },
@@ -137,15 +139,46 @@ export async function BusinessPerformance({
           db.workRecord.count({ where: filter }),
         ),
       ),
+      Promise.all(
+        (showFollowups ? followupSections : []).map(async (section) => ({
+          label: section.label,
+          value: await db.workRecord.count({
+            where: {
+              AND: [scope(member, "followups"), scheduledSection(section)],
+              ownerId,
+              createdAt: range.window,
+            },
+          }),
+        })),
+      ),
+      Promise.all(
+        (showFollowups ? followupSections : [])
+          .filter((section) => section.key !== "other")
+          .map((section) => openFollowups(db, member, section, ownerId)),
+      ),
     ]);
+    const bySeller = new Map<string, Map<string, number>>();
+    const byStage = new Map<string, Map<string, number>>();
+    for (const row of counts) {
+      const personal = bySeller.get(row.ownerId) ?? new Map<string, number>();
+      personal.set(row.kind, (personal.get(row.kind) ?? 0) + row._count);
+      bySeller.set(row.ownerId, personal);
+      const stages = byStage.get(row.kind) ?? new Map<string, number>();
+      stages.set(row.status, (stages.get(row.status) ?? 0) + row._count);
+      byStage.set(row.kind, stages);
+    }
+    const groups = (kind: string) =>
+      Array.from(byStage.get(kind) ?? [], ([status, _count]) => ({ status, _count }));
+    const activityPath = (kind: string) =>
+      seller && ["orders", "activities"].includes(kind)
+        ? recordPath(kind) + "/staff/" + seller.id
+        : recordPath(kind);
     const dates = new URLSearchParams({ from: range.start, to: range.end });
     const activityRows = kinds.map((kind) => ({
-      label: recordLabel(kind, true),
-      value: groups
-        .filter((g) => g.kind === kind)
-        .reduce((sum, g) => sum + g._count, 0),
+      label: recordLabel(kind, !admin),
+      value: groups(kind).reduce((sum, g) => sum + g._count, 0),
       href:
-        recordPath(kind) +
+        activityPath(kind) +
         (kind === "activities"
           ? "?period=custom&" + dates
           : ["quotes", "prospects"].includes(kind)
@@ -153,7 +186,8 @@ export async function BusinessPerformance({
             : ""),
     }));
 
-    const leads = groups.filter((g) => g.kind === "leads");
+    const leads = groups("leads");
+    const followups = groups("followups");
     return (
       <>
         {heading}
@@ -181,12 +215,37 @@ export async function BusinessPerformance({
           {["prospects", "leads", "quotes", "orders", "followups"]
             .filter((kind) => can(member, kind + ".view"))
             .map((kind) => (
-              <Link className="secondary" key={kind} href={recordPath(kind)}>
-                {recordLabel(kind, true)}
+              <Link className="secondary" key={kind} href={activityPath(kind)}>
+                {recordLabel(kind, !admin)}
               </Link>
             ))}
         </nav>
 
+        {showFollowups && (
+          <div className="stack">
+            <div className="between">
+              <h2>Open follow-ups</h2>
+              <small>Open tasks and suggested next steps across all dates</small>
+            </div>
+            <FollowupCategories
+              path="/followups"
+              tabs={openTabs}
+              filters={admin ? { seller: seller?.id ?? "all" } : undefined}
+            />
+          </div>
+        )}
+        {admin && (
+          <Card title="Activity by salesperson">
+            <small>Records by current owner. Select a name to filter the charts.</small>
+            <Table
+              columns={["Salesperson", ...activityRows.map((row) => row.label)]}
+              rows={selected.map((person) => [
+                <Link key={person.id} href={sellerLink(person.id)}>{person.displayName}</Link>,
+                ...kinds.map((kind) => bySeller.get(person.id)?.get(kind) ?? 0),
+              ])}
+            />
+          </Card>
+        )}
         {kinds.includes("prospects") && <ProspectPie counts={sourceCounts} />}
         <div className="grid2">
           <Card title="Records created">
@@ -210,6 +269,19 @@ export async function BusinessPerformance({
             </Card>
           )}
         </div>
+        {showFollowups && (
+          <div className="grid2" role="region" aria-label="Follow-up charts">
+            <StatusRing kind="followups" groups={followups} />
+            <Card title="Follow-ups by category">
+              <small>Scheduled follow-ups created in the selected period</small>
+              {followups.length ? (
+                <Bars rows={followupRows} />
+              ) : (
+                <p>No follow-ups created in this period.</p>
+              )}
+            </Card>
+          </div>
+        )}
       </>
     );
   }
@@ -235,9 +307,16 @@ export async function BusinessPerformance({
     source: { ...scope(member, "orders"), ownerId },
     events: { some: { occurredAt: range.window, OR: milestones } },
   };
-  const [cards, totals, groups, projects, projectCount] = await Promise.all([
-    metrics(member, period, range),
-    periodReceivables(member, range.window),
+  const receivables = periodReceivables(member, range.window, ownerId);
+  const [cards, totals, sales, groups, projects, projectCount] = await Promise.all([
+    metrics(member, period, range, { ownerId, receivables }),
+    receivables,
+    admin ? orderTotals(db, organizationId, {
+      ...scope(member, "orders"),
+      ownerId,
+      effectiveAt: range.window,
+      status: { not: "cancelled" },
+    }) : null,
     db.workRecord.groupBy({
       by: ["kind", "status"],
       where: {
@@ -255,7 +334,7 @@ export async function BusinessPerformance({
         number: true,
         title: true,
         status: true,
-        source: { select: { id: true, number: true } },
+        source: { select: { id: true, number: true, ownerId: true } },
         events: {
           where: { OR: [accepted, completed] },
           select: { toStatus: true, occurredAt: true },
@@ -289,9 +368,7 @@ export async function BusinessPerformance({
       {heading}
       <form
         key={JSON.stringify([
-          period,
-          range.start,
-          range.end,
+          periodQuery.toString(),
           project,
           params.quotes,
           params.orders,
@@ -345,6 +422,28 @@ export async function BusinessPerformance({
           </Link>
         ))}
       </div>
+      {sales && (
+        <Card title="Sales by salesperson">
+          <small>
+            Orders booked in the selected period, including tax. Received amounts
+            include advances. Select a name to see that salesperson’s results.
+          </small>
+          <Table
+            columns={["Salesperson", "Orders", "Order total", "Advances", "Received", "To collect"]}
+            rows={selected.map((person) => {
+              const sum = sales.sellers.get(person.id) ?? emptyOrderTotals();
+              return [
+                <Link key={person.id} href={sellerLink(person.id)}>{person.displayName}</Link>,
+                sum.count,
+                money(sum.value),
+                money(sum.advances),
+                money(sum.received),
+                money(sum.due),
+              ];
+            })}
+          />
+        </Card>
+      )}
       <Card title="Introduced sales">
         <small>
           Sales booked and renewals invoiced in the selected period. Outstanding
@@ -377,12 +476,12 @@ export async function BusinessPerformance({
       </div>
       <Card title="Accepted and completed projects">
         <small>
-          Projects from your orders that Operations accepted or completed during
-          the selected period.
+          Projects that Operations accepted or completed during the selected period.
         </small>
         <Table
           columns={[
             "Project",
+            ...(admin ? ["Salesperson"] : []),
             "Order",
             "Current status",
             "Accepted",
@@ -396,6 +495,7 @@ export async function BusinessPerformance({
               );
             return [
               p.number + " - " + p.title,
+              ...(admin ? [selected.find((person) => person.id === p.source?.ownerId)?.displayName] : []),
               p.source && (
                 <Link key={p.number} href={recordPath("orders", p.source.id)}>
                   {p.source.number}

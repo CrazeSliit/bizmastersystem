@@ -60,9 +60,8 @@ export async function cashSeries(
     const row = rows.find((r) => r.bucket === i);
     return { label, detail, sales: row?.sales ?? "0", receipts: row?.receipts ?? "0" };
   });
-  const total = (key: "sales" | "receipts") =>
-    rows.reduce((sum, r) => sum.plus(r[key]), new Amount(0));
-  return { points, booked: total("sales"), collected: total("receipts") };
+  const collected = rows.reduce((sum, r) => sum.plus(r.receipts), new Amount(0));
+  return { points, collected };
 }
 
 export function Trend({ points }: { points: Awaited<ReturnType<typeof cashSeries>>["points"] }) {
@@ -130,6 +129,8 @@ export function Trend({ points }: { points: Awaited<ReturnType<typeof cashSeries
 
 type Group = { status: string; _count: number };
 const palette: Record<string, string> = {
+  open: "#418ce2",
+  in_progress: "#d48b29",
   new: "#418ce2",
   contacted: "#9262d8",
   converted: "#159b83",
@@ -146,6 +147,12 @@ const palette: Record<string, string> = {
   cancelled: "#ac748a",
 };
 export function StatusRing({ kind, groups }: { kind: string; groups: Group[] }) {
+  const titles: Record<string, string> = {
+    prospects: "Prospect status",
+    quotes: "Quotation status",
+    orders: "Order status",
+    followups: "Follow-up status",
+  };
   const total = groups.reduce((n, g) => n + g._count, 0);
   const segments = groups.map((g, i) => {
     const prior = groups.slice(0, i).reduce((sum, item) => sum + item._count, 0);
@@ -155,15 +162,7 @@ export function StatusRing({ kind, groups }: { kind: string; groups: Group[] }) 
     return { ...g, color, stop: color + " " + start + "% " + offset + "%" };
   });
   return (
-    <Card
-      title={
-        kind === "prospects"
-          ? "Prospect status"
-          : kind === "quotes"
-            ? "Quotation status"
-            : "Order status"
-      }
-    >
+    <Card title={titles[kind]}>
       <small>Current status of records created in the selected period</small>
       <div className="status-ring">
         <div
@@ -176,7 +175,7 @@ export function StatusRing({ kind, groups }: { kind: string; groups: Group[] }) 
           <strong>{total}</strong>
         </div>
         <div>
-          {!total && <p>No matching {kind} in this period.</p>}
+          {!total && <p>No matching {kind === "followups" ? "follow-ups" : kind} in this period.</p>}
           {segments.map((s) => (
             <div key={s.status}>
               <i style={{ background: s.color }} />

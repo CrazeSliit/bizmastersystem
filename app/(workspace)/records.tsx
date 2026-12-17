@@ -13,13 +13,16 @@ import { ProductName } from "./product-name";
 import { FollowupStatus, ProspectAge, RecordClock, TimeRemaining } from "./record-clock";
 import {
   followupSections,
+  openFollowups,
   scheduledSection,
   nextStep,
   stageSuggestions,
   suggestionSize,
 } from "@/lib/followups";
 import { isOrgAdmin, isSalesperson } from "@/lib/permissions";
-import { UserSearch, Target, FileText, Wallet, ListChecks, Phone } from "lucide-react";
+import { UserSearch, Phone } from "lucide-react";
+import { FollowupCategories } from "./followup-categories";
+import { canMonitor, dashboardSalespeople } from "./monitoring";
 import { ProspectPie, prospectSourceFilters } from "./prospect-sources";
 import { modules, recordLabel, recordPath, editable, requiredReason, displayStage } from "@/lib/modules";
 import { scope, visible, localTime, assignable, type Values } from "@/lib/records";
@@ -651,51 +654,41 @@ function followupDates(params: Params, zone: string) {
   return { period, range, window, retained };
 }
 
-const sectionIcons = [UserSearch, Target, FileText, Wallet, ListChecks];
 async function followupTabs(member: Member, params: Params, dueAt?: { gte?: Date; lt: Date }) {
   const db = getDb();
-  const mine = !!params.mine || isSalesperson(member);
+  const seller = params.seller && canMonitor(member) ? params.seller : undefined;
+  const people = seller ? await dashboardSalespeople(member.organizationId) : [];
+  const selected = people.find((person) => person.id === seller);
+  if (seller && seller !== "all" && !selected) notFound();
+  const ownerId = seller
+    ? selected?.id ?? { in: people.map((person) => person.id) }
+    : params.mine || isSalesperson(member) ? member.id : undefined;
   const page = Math.max(1, Math.min(10000, Number.parseInt(params.stagePage ?? "1") || 1));
   const tabs = await Promise.all(
-    followupSections.map(async (section, index) => {
-      const [scheduled, steps] = await Promise.all([
-        db.workRecord.count({
-          where: {
-            AND: [scope(member, "followups"), scheduledSection(section)],
-            ownerId: mine ? member.id : undefined,
-            dueAt,
-            status: { in: ["open", "in_progress"] },
-          },
-        }),
-        dueAt ? [] : stageSuggestions(db, member, 0, section, mine),
-      ]);
+    followupSections.map(async (section) => {
+      const tab = await openFollowups(db, member, section, ownerId, dueAt);
       const history =
         section.key === "other" &&
-        !scheduled &&
-        !steps.length &&
+        !tab.count &&
         (await db.workRecord.findFirst({
           where: {
             AND: [scope(member, "followups"), scheduledSection(section)],
-            ownerId: mine ? member.id : undefined,
+            ownerId,
           },
           select: { id: true },
         }));
-      return {
-        ...section,
-        Icon: sectionIcons[index],
-        steps,
-        history,
-        count: scheduled + Math.min(steps.length, suggestionSize),
-        more: steps.length > suggestionSize,
-      };
+      return { ...tab, history };
     }),
   );
   const current = tabs.find((t) => t.key === params.section) ?? tabs.find((t) => t.count) ?? tabs[0];
   const items =
     !dueAt && page > 1
-      ? await stageSuggestions(db, member, (page - 1) * suggestionSize, current, mine)
+      ? await stageSuggestions(db, member, (page - 1) * suggestionSize, current, ownerId)
       : current.steps;
   return {
+    ownerId,
+    seller,
+    sellerLabel: selected?.displayName ?? "All salespeople",
     tabs: tabs.filter((t) => t.key !== "other" || t.count || t.history || current === t),
     current,
     items,
@@ -795,6 +788,11 @@ async function List({ member, kind, params: query, mode, seller }: View & {
   const followups = kind === "followups" ? await followupTabs(member, query, dueAt) : null;
   const params = followups ? { ...query, section: followups.current.key } : query;
   const base = filters({ member, kind, params });
+  if (followups) base.ownerId = followups.ownerId;
+  const sectionQuery = followups ? "?" + new URLSearchParams({
+    section: followups.current.key,
+    ...(followups.seller ? { seller: followups.seller } : {}),
+  }) : "";
   if (dueFilter?.period === "overdue") {
     base.status = { in: ["open", "in_progress"].filter(s => !params.status || params.status === s) };
   }
@@ -954,7 +952,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           <Link
             href={
               (mode ? recordPath(kind) : "/" + other) +
-              (followups ? "?section=" + followups.current.key : "")
+              sectionQuery
             }
             className="secondary"
           >
@@ -1043,45 +1041,38 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           Imported {params.imported} customers. Skipped {params.skipped} duplicates.
         </p>
       )}
+      {followups?.seller && (
+        <div className="row">
+          <strong>{followups.sellerLabel}</strong>
+          <Link href={"?section=" + followups.current.key}>Clear salesperson filter</Link>
+        </div>
+      )}
       {followups && dueFilter && (
         <form className="panel row monitor-filter" aria-label="Follow-up dates"
           key={JSON.stringify(dueFilter.retained)} action="/followups">
           <input type="hidden" name="section" value={followups.current.key} />
+          {followups.seller && <input type="hidden" name="seller" value={followups.seller} />}
           {["q", "mine", "status", "sort", "size"].map(key => params[key] && (
             <input type="hidden" key={key} name={key} value={params[key]} />
           ))}
           <PeriodFields label="Due date" periods={duePeriods} period={dueFilter.period}
             start={dueFilter.range.start} end={dueFilter.range.end} />
           <button className="primary">Apply</button>
-          <Link className="secondary" href={"/followups?section=" + followups.current.key}>Reset</Link>
+          <Link className="secondary" href={"/followups" + sectionQuery}>Reset</Link>
           {dueFilter.range.error && <p className="error" role="alert">{dueFilter.range.error}</p>}
         </form>
       )}
       {followups && (
-        <nav className="followup-tabs" aria-label="Follow-up categories">
-          {followups.tabs.map(({ key, label, Icon, count, more }) => (
-            <Link
-              key={key}
-              aria-current={key === followups.current.key ? "page" : undefined}
-              href={
-                "?" +
-                new URLSearchParams({
-                  section: key,
-                  ...dueFilter?.retained,
-                  ...(params.mine ? { mine: "on" } : {}),
-                  ...(calendar && params.month ? { month: params.month } : {}),
-                })
-              }
-            >
-              <Icon aria-hidden="true" />
-              <span>{label}</span>
-              <strong aria-label={count + (more ? " or more" : "") + " open"}>
-                {count}
-                {more && "+"}
-              </strong>
-            </Link>
-          ))}
-        </nav>
+        <FollowupCategories
+          tabs={followups.tabs}
+          current={followups.current.key}
+          filters={{
+            ...dueFilter?.retained,
+            ...(followups.seller ? { seller: followups.seller } : {}),
+            ...(params.mine ? { mine: "on" } : {}),
+            ...(calendar && params.month ? { month: params.month } : {}),
+          }}
+        />
       )}
       {followups && !calendar && !dueAt && (
         <StageFollowups member={member} params={params} items={followups.items} sources={sources} page={followups.page} />
@@ -1096,10 +1087,11 @@ async function List({ member, kind, params: query, mode, seller }: View & {
         {!prospectDates && <Filter
           key={filterCreated || finance ? JSON.stringify(params) : followups?.current.key}
           params={params}
-          clearHref={followups ? "?section=" + followups.current.key : seller && params.staff ? "?staff="+encodeURIComponent(params.staff) : undefined}
+          clearHref={followups ? sectionQuery : seller && params.staff ? "?staff="+encodeURIComponent(params.staff) : undefined}
         >
           {seller && params.staff && <input type="hidden" name="staff" value={params.staff}/>}
           {followups && <input type="hidden" name="section" value={followups.current.key} />}
+          {followups?.seller && <input type="hidden" name="seller" value={followups.seller} />}
           {dueFilter && Object.entries(dueFilter.retained).map(([name, value]) => (
             <input key={name} type="hidden" name={name} value={value} />
           ))}
@@ -1149,7 +1141,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
               defaultValue={params.month ?? Temporal.Now.plainDateISO(zone).toString().slice(0, 7)}
             />
           )}
-          {!seller && !isSalesperson(member) && (
+          {!seller && !followups?.seller && !isSalesperson(member) && (
             <label className="check">
               <input type="checkbox" name="mine" defaultChecked={!!params.mine} />
               Mine

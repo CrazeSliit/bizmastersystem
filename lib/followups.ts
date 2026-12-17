@@ -68,6 +68,34 @@ export function nextStep(kind: string, status: string) {
 
 export const suggestionSize = 8;
 
+type Owners = string | { in: string[] };
+
+export async function openFollowups(
+  db: Tx,
+  member: Member,
+  section: Section,
+  ownerId?: Owners,
+  dueAt?: { gte?: Date; lt: Date },
+) {
+  const [scheduled, steps] = await Promise.all([
+    db.workRecord.count({
+      where: {
+        AND: [scope(member, "followups"), scheduledSection(section)],
+        ownerId,
+        dueAt,
+        status: { in: ["open", "in_progress"] },
+      },
+    }),
+    dueAt ? [] : stageSuggestions(db, member, 0, section, ownerId),
+  ]);
+  return {
+    ...section,
+    steps,
+    count: scheduled + Math.min(steps.length, suggestionSize),
+    more: steps.length > suggestionSize,
+  };
+}
+
 async function invoiceBalances(
   db: Tx,
   organizationId: string,
@@ -102,7 +130,7 @@ export async function stageSuggestions(
   member: Member,
   offset = 0,
   section?: Section,
-  mine = false,
+  ownerId?: Owners,
 ) {
   if (!can(member, "followups.view")) return [];
   const kinds = (section?.kinds ?? Object.keys(steps)).filter(
@@ -127,7 +155,7 @@ export async function stageSuggestions(
             })),
           },
         ],
-        ownerId: mine ? member.id : undefined,
+        ownerId,
         children: { none: { ...tasks, status: { in: ["open", "in_progress"] } } },
       },
       select: {
