@@ -3,7 +3,7 @@ import { getDb } from "@/lib/db";
 import { scope, type Values } from "@/lib/records";
 import { balance, deliveryItems } from "@/lib/commerce";
 import { divisions } from "@/lib/operations";
-import { billable } from "@/lib/invoicing";
+import { billable, orderPayments } from "@/lib/invoicing";
 import { catalogPrices } from "@/lib/catalog";
 import type { WorkRecord } from "@/lib/generated/prisma/client";
 import { Card, Table, Field, date } from "./shared";
@@ -239,6 +239,51 @@ export async function ExtraFields({
   }
   return null;
 }
+
+async function OrderPreviewTotals({ row }: { row: WorkRecord }) {
+  const fields = row.fields as Values;
+  const [payment] = await orderPayments(getDb(), row.organizationId, [row]);
+  const otherPayments = payment.received.minus(payment.advance);
+  return (
+    <dl className="order-preview-totals" aria-label="Payment summary">
+      {Number(fields.tax) > 0 && (
+        <div className="between">
+          <dt>Tax included</dt>
+          <dd>{money(fields.tax)}</dd>
+        </div>
+      )}
+      <div className="between">
+        <dt>Order total</dt>
+        <dd>{money(row.amount)}</dd>
+      </div>
+      {payment.due !== null && (
+        <>
+          {Number(fields.advanceDue) > 0 && (
+            <div className="between">
+              <dt>Required advance</dt>
+              <dd>{money(fields.advanceDue)}</dd>
+            </div>
+          )}
+          <div className="between">
+            <dt>Advance paid</dt>
+            <dd>{money(payment.advance)}</dd>
+          </div>
+          {!otherPayments.isZero() && (
+            <div className="between">
+              <dt>Other payments</dt>
+              <dd>{money(otherPayments)}</dd>
+            </div>
+          )}
+          <div className="between balance-due">
+            <dt>Balance due</dt>
+            <dd>{money(payment.due)}</dd>
+          </div>
+        </>
+      )}
+    </dl>
+  );
+}
+
 export async function Document({
   member,
   row,
@@ -256,6 +301,9 @@ export async function Document({
   });
   if (preview && row.kind === "quotes")
     return <QuotePreview row={row} lines={lines} organization={member.organization} />;
+  const orderPreview = preview && row.kind === "orders";
+  const showDocument = lines.length > 0 || orderPreview;
+  const dateLabel = orderPreview ? "Quote valid through" : row.kind === "quotes" ? "Valid through" : "Due";
   const values = row.kind === "invoices" && row.status === "issued" ? await balance(db, row) : null;
   const receipt = row.kind === "payments" && ["posted", "reconciled", "reversed"].includes(row.status);
   const credit = row.kind === "credit-notes" && row.status === "issued";
@@ -280,7 +328,7 @@ export async function Document({
           {!preview && <Link href={recordPath(row.kind, row.id) + "/preview"}>Print preview</Link>}
         </Card>
       )}
-      {lines.length > 0 && (
+      {showDocument && (
         <Card>
           <div className="between">
             {!preview && <Brand />}
@@ -296,7 +344,7 @@ export async function Document({
           </p>
           {fields.customer && <strong>{fields.customer}</strong>}
           {fields.address && <p>{fields.address}</p>}
-          <Table
+          {lines.length > 0 && <Table
             columns={["Description", "Units", "Price", "Discount", "Net", "Tax", "Total"]}
             rows={lines.map((l) => [
               l.description,
@@ -307,15 +355,21 @@ export async function Document({
               l.tax.toFixed(2),
               l.total.toFixed(2),
             ])}
-          />
-          <div className="between">
-            <span>{fields.tax && <>Tax · LKR {fields.tax}</>}</span>
-            <strong>Total · LKR {row.amount?.toFixed(2)}</strong>
-          </div>
-          {fields.advanceDue && <p>Required advance · LKR {fields.advanceDue}</p>}
+          />}
+          {orderPreview ? (
+            <OrderPreviewTotals row={row} />
+          ) : (
+            <>
+              <div className="between">
+                <span>{fields.tax && <>Tax · LKR {fields.tax}</>}</span>
+                <strong>Total · LKR {row.amount?.toFixed(2)}</strong>
+              </div>
+              {fields.advanceDue && <p>Required advance · LKR {fields.advanceDue}</p>}
+            </>
+          )}
           {fields.due && (
             <p>
-              {row.kind === "quotes" ? "Valid through" : "Due"} · {fields.due}
+              {dateLabel} · {fields.due}
             </p>
           )}
           <p>{fields.terms}</p>
@@ -344,7 +398,7 @@ export async function Document({
         <Print />
       </div>
       <article>
-        {(receipt || credit || lines.length > 0) && <Letterhead />}
+        {(receipt || credit || showDocument) && <Letterhead />}
         {content}
       </article>
     </div>

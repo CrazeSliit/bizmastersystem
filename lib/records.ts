@@ -341,6 +341,34 @@ async function follow(ctx: Context, record: WorkRecord, input: Values) {
     fields: { type: "call", priority: "normal", due: input.nextDue },
   });
 }
+async function checkDuplicate(
+  { tx, member }: Context, kind: string, title: string, fields: Values, reason?: string, id?: string,
+) {
+  const matches: Prisma.WorkRecordWhereInput[] = [{ title: { equals: title, mode: "insensitive" } }];
+  for (const key of ["email", "phone"])
+    if (fields[key]) matches.push({ fields: { path: [key], equals: fields[key] } });
+  const duplicate = await tx.workRecord.findFirst({
+    where: { AND: [scope(member, kind), { OR: matches }], id: id ? { not: id } : undefined },
+  });
+  if (duplicate && !reason?.trim())
+    throw new DuplicateRecord(recordPath(kind, duplicate.id), duplicate.number);
+  if (reason) fields.duplicateReason = text.parse(reason);
+}
+
+export async function createDirectCustomer(ctx: Context, input: Values) {
+  const title = text.parse(input.customerName);
+  const form = new FormData();
+  form.set("type", input.customerType);
+  form.set("source", "direct");
+  form.set("consent", "unknown");
+  for (const key of ["phone", "email", "contact"]) if (input[key]) form.set(key, input[key]);
+  const fields = parseFields("customers", form);
+  await checkDuplicate(ctx, "customers", title, fields, input.reason);
+  const customer = await create(ctx, { kind: "customers", title, fields });
+  await customerDetails(ctx, customer);
+  return customer;
+}
+
 export async function crmWrite(ctx: Context, form: FormData) {
   const input = Object.fromEntries(form) as Values;
   const kind = input.kind;
@@ -364,18 +392,8 @@ export async function crmWrite(ctx: Context, form: FormData) {
       check(dueAt && dueAt > new Date(), "A future due date is required.");
       if (row) check(row.dueAt?.getTime() === dueAt.getTime(), "Use Reschedule to change the due date.");
     }
-    if (kind === "prospects" || kind === "customers") {
-      const matches: Prisma.WorkRecordWhereInput[] = [{ title: { equals: title, mode: "insensitive" } }];
-      for (const key of ["email", "phone"])
-        if (fields[key]) matches.push({ fields: { path: [key], equals: fields[key] } });
-      const duplicate = await tx.workRecord.findFirst({
-        where: { AND: [scope(m, kind), { OR: matches }], id: row ? { not: row.id } : undefined },
-      });
-      if (duplicate && !input.reason?.trim()) {
-        throw new DuplicateRecord(recordPath(kind, duplicate.id), duplicate.number);
-      }
-      if (input.reason) fields.duplicateReason = text.parse(input.reason);
-    }
+    if (kind === "prospects" || kind === "customers")
+      await checkDuplicate(ctx, kind, title, fields, input.reason, row?.id);
     const source = !row && mod.sources ? await sourceFor(ctx, input, mod.sources) : null;
     check(source?.status !== "archived", "Choose an active record.");
     const customerId = source?.kind === "customers" ? source.id : source?.customerId;

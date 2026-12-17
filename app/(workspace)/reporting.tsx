@@ -1,4 +1,5 @@
 import { dashboardTasks, TaskPanel } from "./dashboard-tasks";
+import { DirectBusinessCard } from "./direct-card";
 import { CollectionProgress } from "./collection-progress";
 import { Breakdown, InvoiceSplit } from "./finance";
 import { targetProgress } from "@/lib/performance";
@@ -436,6 +437,7 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
             </Link>
           );
         })}
+        <DirectBusinessCard member={member} range={filters.range} />
         {staff !== null && (
           <Link className="panel metric" href="/admin/users">
             <span>

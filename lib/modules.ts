@@ -109,7 +109,7 @@ export const modules: Record<string, Module> = {
       field("registration", "Registration number"),
       field("taxId", "Tax identifier"),
       ...contactFields,
-      source,
+      field("source", "Source", [...source.options!, "direct"], true),
       field("tags", "Tags"),
       field("consent", "Permission to contact", ["unknown", "yes", "no"], true),
       notes,

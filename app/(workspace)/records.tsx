@@ -49,6 +49,11 @@ import { dateRange, periods } from "@/lib/metrics";
 import { PeriodFields } from "./period-fields";
 import { FinanceSummary } from "./finance";
 import { SellerFilter } from "./seller-filter";
+import { DirectBusiness } from "./direct-business";
+import { DirectBusinessCard, directPath } from "./direct-card";
+import { DirectCustomer } from "./direct-customer";
+import { quoteSources } from "@/lib/quote-sources";
+import { QuoteSourceSearch } from "./quote-source-search";
 import { availableTransitions, catalogItem } from "@/lib/catalog";
 
 const label = (s: string) => s.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
@@ -128,7 +133,7 @@ export async function Choices({
     />
   );
 }
-async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View) {
+async function Editor({ member, kind, params, row, direct = false }: { row?: WorkRecord; direct?: boolean } & View) {
   if (!can(member, kind + (row ? ".update" : ".create"))) redirect("/403");
   const mod = modules[kind];
   if (mod.manual === false || (row && !editable(kind, row.status))) notFound();
@@ -150,6 +155,19 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
     );
   }
   const values = { ...((row?.fields ?? {}) as Values) };
+  if (kind === "quotes" && !row) {
+    values.due = Temporal.Now.plainDateISO(member.organization.timezone).add({ days: 30 }).toString();
+    values.terms =
+      "This quote is valid through the date shown above. It covers the products, services and quantities listed. We will quote any additional work separately for your approval.";
+  }
+  const initialSource = kind === "quotes" && !direct && !row && params.source &&
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(params.source)
+    ? (await quoteSources(member, "", params.source))[0] : undefined;
+  const customers = direct && !row ? await getDb().workRecord.findMany({
+    where: { ...scope(member, "customers"), status: "active" },
+    select: { id: true, title: true, number: true },
+    orderBy: { title: "asc" },
+  }) : [];
   const linked =
     kind === "followups" && !row && params.source && /^[a-f0-9-]{36}$/.test(params.source)
       ? await getDb().workRecord.findFirst({
@@ -180,16 +198,25 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
   if (template) values[kind === "projects" ? "tasks" : "terms"] = (template.fields as Values).body;
   return (
     <>
-      <Heading title={(row ? "Edit " : "New ") + mod.singular} />
+      <Heading title={direct ? "New direct proposal" : (row ? "Edit " : "New ") + mod.singular} />
       <Card>
         <Form
           key={[params.entry, params.source, params.template].join("-")}
           action="save"
-          back={recordPath(kind, row?.id)}
+          back={direct ? directPath : recordPath(kind, row?.id)}
+          label={direct ? "Save proposal" : "Save"}
           id={row?.id}
           version={row?.version}
         >
           <input type="hidden" name="kind" value={kind} />
+          {direct && (
+            <>
+              <input type="hidden" name="channel" value="direct" />
+              <h2>Customer</h2>
+              <DirectCustomer customers={customers} initialId={params.source} canCreate={can(member, "customers.create")} />
+              <h2>Proposal</h2>
+            </>
+          )}
           {templates.length > 0 && (
             <div className="row">
               Start from a template{" "}
@@ -214,7 +241,7 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
               <Field
                 name="title"
                 label={
-                  kind === "customers"
+                  direct ? "Proposal title" : kind === "customers"
                     ? "Display name"
                     : kind === "prospects"
                       ? "Person or company"
@@ -229,9 +256,11 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
                 required
               />
             )}
-            {!row &&
+            {!row && !direct &&
               mod.sources &&
-              (linked ? (
+              (kind === "quotes" ? (
+                <QuoteSourceSearch initial={initialSource} />
+              ) : linked ? (
                 <Field
                   name="sourceId"
                   label="Related record"
@@ -278,7 +307,7 @@ async function Editor({ member, kind, params, row }: { row?: WorkRecord } & View
           <ExtraFields member={member} kind={kind} row={row} sourceId={params.source} />
           {["prospects", "leads"].includes(kind) && can(member, "followups.create") && <FollowFields />}
           <p>Times use {member.organization.timezone}.</p>
-          {!row && (
+          {!row && !direct && (
             <label className="check">
               <input type="checkbox" name="again" />
               Create another after saving
@@ -502,6 +531,12 @@ async function Detail({ member, kind, row }: { member: Member; kind: string; row
         )}
       </Heading>
       <div className="row">
+        {values.salesChannel === "direct" && (
+          <Link href={directPath} className="secondary">Direct Business</Link>
+        )}
+        {kind === "customers" && row.status === "active" && can(member, "quotes.create") && (
+          <Link className="secondary" href={directPath + "/new?source=" + row.id}>New direct proposal</Link>
+        )}
         {Object.entries(modules)
           .filter(
             ([key, m]) =>
@@ -1033,6 +1068,8 @@ async function List({ member, kind, params: query, mode, seller }: View & {
               <strong>{sourceCounts[index]}</strong>
             </Link>
           ))}
+          <DirectBusinessCard member={member} prospect ownerId={params.mine ? member.id : undefined}
+            range={prospectPeriod === "all" ? undefined : prospectDates ?? undefined} />
         </nav>
       )}
       {sourceCards.length > 0 && <ProspectPie counts={sourceCounts} />}
@@ -1262,6 +1299,14 @@ export async function Records({
   params: Params;
 }) {
   const path = slug.join("/");
+  if ("/" + path === directPath || "/" + path === directPath + "/new") {
+    if (!can(member, "quotes.view")) redirect("/403");
+    if (slug[2] === "new") {
+      if (!can(member, "customers.view")) redirect("/403");
+      return <Editor member={member} kind="quotes" params={params} direct />;
+    }
+    return <DirectBusiness member={member} params={params} />;
+  }
   const kind =
     path === "sales/pipeline"
       ? "leads"

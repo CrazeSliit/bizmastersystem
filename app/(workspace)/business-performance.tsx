@@ -9,6 +9,7 @@ import { getDb } from "@/lib/db";
 import { scope, visible } from "@/lib/records";
 import { followupSections, openFollowups, scheduledSection } from "@/lib/followups";
 import { FollowupCategories } from "./followup-categories";
+import { DirectBusinessCard, directCounts, directHref, directPath } from "./direct-card";
 import { emptyOrderTotals, orderTotals } from "@/lib/invoicing";
 import {
   Heading,
@@ -55,6 +56,7 @@ export async function BusinessPerformance({
     return (
       <>
         <Heading title="Business Performance">
+          {can(member, "quotes.view") && <Link className="secondary" href={directPath}>Direct Business</Link>}
           <Link className="secondary" href={"/dashboard" + retained}>
             <ArrowLeft /> Dashboard
           </Link>
@@ -121,7 +123,7 @@ export async function BusinessPerformance({
     });
 
     const showFollowups = kinds.includes("followups");
-    const [counts, sourceCounts, followupRows, openTabs] = await Promise.all([
+    const [counts, sourceCounts, followupRows, openTabs, direct] = await Promise.all([
       db.workRecord.groupBy({
         by: ["ownerId", "kind", "status"],
         where: {
@@ -156,6 +158,7 @@ export async function BusinessPerformance({
           .filter((section) => section.key !== "other")
           .map((section) => openFollowups(db, member, section, ownerId)),
       ),
+      admin ? directCounts(member, { ownerId, createdAt: range.window }) : null,
     ]);
     const bySeller = new Map<string, Map<string, number>>();
     const byStage = new Map<string, Map<string, number>>();
@@ -234,19 +237,25 @@ export async function BusinessPerformance({
             />
           </div>
         )}
-        {admin && (
+        {direct && (
           <Card title="Activity by salesperson">
             <small>Records by current owner. Select a name to filter the charts.</small>
             <Table
-              columns={["Salesperson", ...activityRows.map((row) => row.label)]}
+              columns={["Salesperson", ...activityRows.map((row) => row.label), "Direct Business"]}
               rows={selected.map((person) => [
                 <Link key={person.id} href={sellerLink(person.id)}>{person.displayName}</Link>,
                 ...kinds.map((kind) => bySeller.get(person.id)?.get(kind) ?? 0),
+                <Link key="direct" href={directHref(range, person.id)}>
+                  {direct.bySeller.get(person.id) ?? 0}
+                </Link>,
               ])}
             />
           </Card>
         )}
-        {kinds.includes("prospects") && <ProspectPie counts={sourceCounts} />}
+        <div className="activity-sources">
+          {kinds.includes("prospects") && <ProspectPie counts={sourceCounts} />}
+          <DirectBusinessCard member={member} range={range} ownerId={ownerId} total={direct?.total} />
+        </div>
         <div className="grid2">
           <Card title="Records created">
             <Bars rows={activityRows} />
@@ -308,7 +317,7 @@ export async function BusinessPerformance({
     events: { some: { occurredAt: range.window, OR: milestones } },
   };
   const receivables = periodReceivables(member, range.window, ownerId);
-  const [cards, totals, sales, groups, projects, projectCount] = await Promise.all([
+  const [cards, totals, sales, groups, projects, projectCount, direct] = await Promise.all([
     metrics(member, period, range, { ownerId, receivables }),
     receivables,
     admin ? orderTotals(db, organizationId, {
@@ -346,6 +355,7 @@ export async function BusinessPerformance({
       take: pageSize(params),
     }),
     db.workRecord.count({ where: projectWhere }),
+    admin ? directCounts(member, { ownerId, createdAt: range.window }) : null,
   ]);
   const financeRows = [
     { label: "Invoiced", amount: totals.gross },
@@ -421,19 +431,23 @@ export async function BusinessPerformance({
             <small>{card.explanation}</small>
           </Link>
         ))}
+        <DirectBusinessCard member={member} range={range} ownerId={ownerId} total={direct?.total} />
       </div>
-      {sales && (
+      {sales && direct && (
         <Card title="Sales by salesperson">
           <small>
             Orders booked in the selected period, including tax. Received amounts
             include advances. Select a name to see that salesperson’s results.
           </small>
           <Table
-            columns={["Salesperson", "Orders", "Order total", "Advances", "Received", "To collect"]}
+            columns={["Salesperson", "Direct Business", "Orders", "Order total", "Advances", "Received", "To collect"]}
             rows={selected.map((person) => {
               const sum = sales.sellers.get(person.id) ?? emptyOrderTotals();
               return [
                 <Link key={person.id} href={sellerLink(person.id)}>{person.displayName}</Link>,
+                <Link key="direct" href={directHref(range, person.id)}>
+                  {direct.bySeller.get(person.id) ?? 0}
+                </Link>,
                 sum.count,
                 money(sum.value),
                 money(sum.advances),

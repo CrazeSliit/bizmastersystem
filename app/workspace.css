@@ -210,6 +210,31 @@ input[type="checkbox"] {
 .document-preview .panel + .panel {
   border-top: 1px solid var(--edge);
 }
+.order-preview-totals {
+  justify-self: end;
+  width: min(100%, 390px);
+  margin: 0;
+  break-inside: avoid;
+  font-variant-numeric: tabular-nums;
+}
+.order-preview-totals > div {
+  padding: 6px 14px;
+  gap: 4px 12px;
+}
+.order-preview-totals dd {
+  margin: 0 0 0 auto;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.order-preview-totals .balance-due {
+  margin-top: 6px;
+  padding-block: 12px;
+  border-top: 1px solid #ded2eb;
+  background: #f3eff9;
+  color: var(--brand-purple);
+  font-size: 17px;
+  font-weight: 650;
+}
 .letterhead {
   width: 100%;
   height: auto;
@@ -739,6 +764,16 @@ table:has(.prospect-age[data-time="Elapsed"]) th:last-child,
 @media (max-width: 540px) {
   .prospect-pie { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
+.activity-sources {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(170px, 23%);
+  gap: 18px;
+}
+.activity-sources .metric { align-content: center; }
+.activity-sources .metric strong { font-size: 28px; }
+@media (max-width: 1040px) {
+  .activity-sources { grid-template-columns: minmax(0, 1fr); }
+}
 .prospect-sources {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -761,6 +796,10 @@ table:has(.prospect-age[data-time="Elapsed"]) th:last-child,
 .prospect-sources a:nth-child(2) { --tone: #8755c9; }
 .prospect-sources a:nth-child(3) { --tone: #2480cc; }
 .prospect-sources a:nth-child(4) { --tone: #0d9983; }
+.prospect-sources a:nth-child(5) { --tone: #bf7012; }
+@media (min-width: 661px) {
+  .prospect-sources:has(a:nth-child(5)) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
 .prospect-sources svg {
   grid-row: span 2;
   width: 54px;
@@ -792,6 +831,7 @@ table:has(.prospect-age[data-time="Elapsed"]) th:last-child,
 }
 @media (max-width: 660px) {
   .prospect-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .prospect-sources a:nth-child(5) { grid-column: 1 / -1; }
   .prospect-sources a { font-size: 14px; }
 }
 @media (max-width: 640px) {
@@ -1206,6 +1246,8 @@ meter::-webkit-meter-optimum-value {
 }
 .seller-filter, .seller-input { position: relative; }
 .seller-filter { display: grid; gap: 7px; }
+.quote-source { min-width: 0; align-content: start; }
+.quote-source .seller-input input { width: 100%; min-width: 0; }
 .seller-input svg {
   position: absolute;
   left: 11px;
@@ -1229,6 +1271,7 @@ meter::-webkit-meter-optimum-value {
   border-radius: 9px;
   box-shadow: 0 10px 24px #1112;
 }
+.quote-source [role="listbox"] { width: 100%; }
 .seller-filter [role="listbox"] > * {
   display: block;
   padding: 9px;

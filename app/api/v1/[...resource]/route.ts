@@ -7,6 +7,7 @@ import { modules } from "@/lib/modules";
 import { allowed, reports } from "@/lib/reports";
 import { scope, visible, localTime } from "@/lib/records";
 import { metrics, periods } from "@/lib/metrics";
+import { quoteSources } from "@/lib/quote-sources";
 import { balance } from "@/lib/commerce";
 import { billable } from "@/lib/invoicing";
 import { filters, mutationForm } from "@/lib/api-contract";
@@ -88,6 +89,10 @@ async function handle(request: Request, context: RouteContext<"/api/v1/[...resou
       }
       const search = base === "search" && single;
       if (!search && (!Object.hasOwn(modules, kind) || !can(m, kind + ".view"))) return missing();
+      if (kind === "quotes" && id === "sources" && resource.length === 2) {
+        if (!can(m, "quotes.create")) return missing();
+        return ok(await quoteSources(m, q));
+      }
       if (
         id &&
         !(

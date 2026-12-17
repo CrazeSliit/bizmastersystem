@@ -6,9 +6,10 @@ import { z } from "zod";
 import type { WorkRecord, DocumentLine, Prisma } from "./generated/prisma/client.ts";
 import { modules, recordPath, editable, requiredReason } from "./modules.ts";
 import { check, text, uuid } from "./admin.ts";
-import { orgAccess } from "./permissions.ts";
+import { can, orgAccess } from "./permissions.ts";
 import {
   create,
+  createDirectCustomer,
   update,
   localTime,
   parseFields,
@@ -206,7 +207,15 @@ async function save(ctx: Context, form: FormData, input: Values) {
   if (f.start && f.due) check(f.due > f.start, "End date must be after start date.");
   let amount = f.amount ?? null;
   let ownerId = member.id;
-  const source = mod.sources
+  // Direct proposals use customerId only. The unique accepted-quote source is
+  // reserved for a lead or renewal, so a customer can place repeat orders.
+  const direct = kind === "quotes" && (row ? fieldsOf(row).salesChannel === "direct" : input.channel === "direct");
+  if (direct) {
+    check(!input.sourceId && !row?.sourceId, "A direct proposal cannot reference a lead or renewal.");
+    check(can(member, "customers.view"), "You need access to customers.");
+    f.salesChannel = "direct";
+  }
+  const source = mod.sources && !direct
     ? await sourceFor(ctx, row ? { sourceId: row.sourceId! } : input, mod.sources)
     : null;
   check(
@@ -214,7 +223,7 @@ async function save(ctx: Context, form: FormData, input: Values) {
       !["lost", "won", "cancelled", "void", "declined", "reversed", "lapsed"].includes(source.status),
     "This source is no longer eligible.",
   );
-  const customerId = source?.customerId;
+  let customerId = source?.customerId;
   let lines: NewLine[] = [];
   if (kind === "policies") {
     if (f.type === "commission")
@@ -259,7 +268,14 @@ async function save(ctx: Context, form: FormData, input: Values) {
       );
       if (source?.kind === "renewals")
         check(["due", "upcoming", "quoted"].includes(source.status), "This cycle is already accepted.");
-      const customer = await sourceFor(ctx, { sourceId: customerId! }, ["customers"]);
+      if (direct) customerId = row ? row.customerId : input.customerId;
+      const customer = direct && !row && input.customerId === "new"
+        ? await createDirectCustomer(ctx, input)
+        : await sourceFor(ctx, { sourceId: customerId! }, ["customers"]);
+      if (direct) {
+        check(customer.status === "active", "Choose an active customer.");
+        customerId = customer.id;
+      }
       f.customer = customer.title;
       f.address = fieldsOf(customer).street || "";
     }
@@ -906,7 +922,11 @@ export async function commercialWrite(ctx: Context, form: FormData) {
       f[next + "Evidence"] = text.parse(input.evidence);
     }
     if (next === "accepted") {
-      const source = await sourceFor(ctx, { sourceId: row.sourceId! }, ["leads", "renewals"]);
+      const direct = f.salesChannel === "direct";
+      const source = direct
+        ? await sourceFor(ctx, { sourceId: row.customerId! }, ["customers"])
+        : await sourceFor(ctx, { sourceId: row.sourceId! }, ["leads", "renewals"]);
+      if (direct) check(!row.sourceId && source.status === "active", "Choose an active customer.");
       check(
         !["won", "lost", "declined", "renewed", "accepted", "awaiting_activation"].includes(
           source.status,
@@ -915,15 +935,15 @@ export async function commercialWrite(ctx: Context, form: FormData) {
       );
       await update(ctx, row, changes);
       const lines = await copyLines(tx, row);
-      if (source.kind === "leads") {
+      if (direct || source.kind === "leads") {
         const items = await routeItems(tx, row, input);
         const order = await create(ctx, {
           kind: "orders",
           title: row.title,
           sourceId: row.id,
           customerId: row.customerId,
-          ownerId: source.ownerId,
-          branchId: source.branchId,
+          ownerId: direct ? row.ownerId : source.ownerId,
+          branchId: direct ? row.branchId : source.branchId,
           amount: toMoney(row).toString(),
           fields: {
             ...f,
@@ -933,7 +953,7 @@ export async function commercialWrite(ctx: Context, form: FormData) {
           effectiveAt: now,
         });
         await putLines(ctx, order, lines);
-        await update(ctx, source, { status: "won", effectiveAt: now });
+        if (!direct) await update(ctx, source, { status: "won", effectiveAt: now });
         return recordPath("orders", order.id);
       }
       await putLines(ctx, source, lines);

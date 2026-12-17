@@ -1,4 +1,5 @@
 import { dashboardTasks, TaskPanel } from "./dashboard-tasks";
+import { DirectBusinessCard, directCounts, directHref } from "./direct-card";
 import { periodReceivables, totalSales } from "@/lib/metrics";
 import { cashSeries, StatusRing, Trend } from "./charts";
 import { SellerFilter } from "./seller-filter";
@@ -131,6 +132,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
   const [
     ownedCounts,
     quoteCounts,
+    direct,
     quotes,
     series,
     salesTotal,
@@ -160,6 +162,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
       _count: true,
       _sum: { amount: true },
     }),
+    directCounts(member, { ownerId, createdAt: window }),
     db.workRecord.findMany({
       where: quoteWhere,
       select: {
@@ -280,6 +283,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
         {query && <input type="hidden" name="search" value={query} />}
       </DashboardFilters>
       <div className="stats dashboard-stats">
+        <DirectBusinessCard member={member} range={filters.range} ownerId={ownerId} total={direct.total} />
         {cards.map(({ label, value, icon: Icon, note }) => (
           <div key={label} className="panel metric">
             <span>
@@ -389,6 +393,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
             "Quotes",
             "Orders",
             "Follow-ups",
+            "Direct Business",
             "Order total",
           ]}
           rows={orderTotals.map((p) => [
@@ -404,6 +409,9 @@ export async function AdminDashboard({ member, params }: { member: Member; param
                 count(k, p.id)
               ),
             ),
+            <Link key="direct" href={directHref(filters.range, p.id)}>
+              {direct.bySeller.get(p.id) ?? 0}
+            </Link>,
             money(p.amount),
           ])}
         />

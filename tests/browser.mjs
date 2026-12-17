@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import EmbeddedPostgres from "embedded-postgres";
 import { chromium } from "@playwright/test";
+import { Temporal } from "@js-temporal/polyfill";
 import { createOTP } from "@better-auth/utils/otp";
 import { base32 } from "@better-auth/utils/base32";
 import sharp from "sharp";
@@ -282,7 +283,7 @@ try {
   await page.goto(origin + "/sales/prospects?period=all");
   const afterConversion = page.getByRole("navigation", { name: "Prospect sources" });
   await afterConversion.waitFor();
-  assert.deepEqual(await afterConversion.locator("strong").allTextContents(), ["0","0","0","0"]);
+  assert.deepEqual(await afterConversion.locator("strong").allTextContents(), ["0","0","0","0","0"]);
   assert.equal(await page.locator('tbody a[href="/sales/prospects/'+prospect.id+'"]').count(), 0);
   await page.goto(origin + "/sales/leads");
   await page.locator('tbody a[href^="/sales/leads/"]').first().waitFor();
@@ -697,9 +698,14 @@ try {
     where: {organizationId:testUser.organizationId, kind:"products"},
   });
   for (const [ownerId, name, amount] of [[secondSeller.id, "SECOND", "75000"], [otherAdmin.id, "ADMIN", "90000"]]) {
+    const proposal = await db.workRecord.create({
+      data: { ...priorSale, ownerId, createdBy:ownerId, kind:"quotes", status:"accepted", amount,
+        title:"Direct "+name, number:"QT-"+name, createdAt:saleDate,
+        fields:{salesChannel:"direct",customer:"Customer "+name} },
+    });
     const sale = await db.workRecord.create({
       data: { ...priorSale, ownerId, kind:"orders", status:"confirmed", amount, title:name,
-        number:"SO-"+name, createdAt:saleDate, effectiveAt:saleDate },
+        number:"SO-"+name, sourceId:proposal.id, createdAt:saleDate, effectiveAt:saleDate },
     });
     await db.documentLine.create({
       data: { organizationId:sale.organizationId, documentId:sale.id, productId:product.id,
@@ -731,6 +737,35 @@ try {
     });
   }
   await page.goto(origin + "/dashboard?period=custom&from=2024-02-28&to=2024-02-28");
+  const teamDashboard = page.locator("section").filter({has:page.getByRole("heading",{name:"Salesperson performance",exact:true})});
+  await teamDashboard.getByRole("columnheader",{name:"Direct Business"}).waitFor();
+  const directTeam = page.locator("section").filter({has:page.getByRole("heading",{name:"Direct Business by salesperson"})});
+  await teamDashboard.getByRole("row").filter({hasText:secondSeller.displayName}).locator('a[href^="/sales/direct-business"]').click();
+  await directTeam.getByRole("link",{name:secondSeller.displayName}).waitFor();
+  assert.equal(await sellerSearch.inputValue(),secondSeller.displayName);
+  assert.equal(await directTeam.locator("tbody tr").count(),1);
+  assert.deepEqual(await directTeam.locator("tbody td").allTextContents(),
+    [secondSeller.displayName,"1","1","LKR 75,000.00","LKR 10,000.00","LKR 65,000.00"]);
+  await page.getByRole("link",{name:"View all salespeople"}).click();
+  await directTeam.getByRole("link",{name:"sales-one"}).waitFor();
+  assert.equal(await directTeam.locator("tbody tr").count(),2);
+  assert.deepEqual(await directTeam.locator("tr").filter({hasText:"sales-one"}).locator("td").allTextContents(),
+    ["sales-one","0","0","LKR 0.00","LKR 0.00","LKR 0.00"]);
+  await page.getByRole("heading",{name:"Direct proposals (1)"}).waitFor();
+  const teamProposals = page.locator("section:visible").filter({
+    has:page.getByRole("heading",{name:"Direct proposals (1)",exact:true}),
+  });
+  assert.deepEqual(await teamProposals.locator("tbody td:nth-child(2)").allTextContents(), ["Customer SECOND"]);
+  assert.equal(new URL(page.url()).searchParams.get("from"),"2024-02-28");
+  if (process.env.VISUAL_CHECK) await page.screenshot({path:".next/admin-direct.png",fullPage:true});
+  await sellerSearch.fill("sales-one");
+  await page.getByRole("option",{name:/sales-one/}).click();
+  await page.getByRole("button",{name:"Apply",exact:true}).click();
+  await page.getByRole("heading",{name:"Direct proposals (0)"}).waitFor();
+  await page.goto(origin + "/sales/direct-business");
+  await directTeam.getByRole("link",{name:"sales-one"}).waitFor();
+  assert.equal(await directTeam.locator("tbody tr").count(),2);
+  await page.goto(origin + "/dashboard?period=custom&from=2024-02-28&to=2024-02-28");
   await businessButton.click();
   await page.getByRole("link", {name:"Sales Activities", exact:true}).click();
   const activityTeam = page.locator("section").filter({has:page.getByRole("heading",{name:"Activity by salesperson"})});
@@ -739,11 +774,12 @@ try {
   assert.equal(await activityTeam.locator("tbody tr").count(), 2);
   assert.equal(await page.locator(".status-ring strong").first().innerText(), "1");
   assert.deepEqual(await activityTeam.locator("tr").filter({hasText:secondSeller.displayName}).locator("td").allTextContents(),
-    [secondSeller.displayName,"0","0","0","1","1","0"]);
+    [secondSeller.displayName,"0","0","1","1","1","0","1"]);
   if (process.env.VISUAL_CHECK) await page.screenshot({path:".next/team-activity.png",fullPage:true});
   await page.getByRole("link",{name:"Sales Performance",exact:true}).click();
   const salesTeam = page.locator("section").filter({has:page.getByRole("heading",{name:"Sales by salesperson"})});
   await salesTeam.getByRole("link", {name:"sales-one"}).waitFor();
+  assert.equal(await salesTeam.locator("tr").filter({hasText:secondSeller.displayName}).locator("td").nth(1).innerText(),"1");
   const adminFigures = page.locator(".dashboard-stats strong");
   assert.deepEqual((await adminFigures.allTextContents()).slice(0,3), ["LKR 75,000.00","LKR 10,000.00","LKR 190,000.00"]);
   const projectRows = page.locator("section:visible").filter({
@@ -993,7 +1029,7 @@ try {
   await page.goto(origin + "/sales/prospects?q=PS-SRC");
   const sourceNav = page.getByRole("navigation", {name:"Prospect sources"});
   await sourceNav.waitFor();
-  assert.deepEqual(await sourceNav.locator("strong").allTextContents(), ["4", "1", "1", "1"]);
+  assert.deepEqual(await sourceNav.locator("strong").allTextContents(), ["4", "1", "1", "1", "0"]);
   assert.deepEqual(await sourceChart.locator("strong").allTextContents(), ["1", "1", "1"]);
   assert.equal(await sourceChart.getByText("33.3%", { exact:true }).count(), 3);
   for (const name of sourceNames) {
@@ -1094,6 +1130,143 @@ try {
   await taskRow("Upcoming").waitFor();
   assert.deepEqual(await categoryCounts(), openCounts);
   console.log("Follow-up charts, converted prospects, date range and seller isolation passed");
+  await page.setViewportSize({width:1400,height:920});
+  const pipelineCount = () => db.workRecord.count({
+    where:{organizationId:testUser.organizationId,kind:{in:["prospects","leads"]}},
+  });
+  const initialPipeline = await pipelineCount();
+  const directMenu = page.getByRole("navigation",{name:"Workspace"}).getByRole("link",{name:"Direct Business",exact:true});
+  await directMenu.click();
+  await page.getByRole("heading",{name:"Direct proposals (0)"}).waitFor();
+  assert.equal(await directTeam.count(),0);
+  assert.equal(await sellerSearch.count(),0);
+  const service = await db.workRecord.findFirstOrThrow({
+    where:{organizationId:testUser.organizationId,kind:"products",status:"published",title:"Monthly service"},
+  });
+  const directCustomerName = "Walk-in Sales Test";
+  const { timezone: quoteZone } = await db.organization.findUniqueOrThrow({
+    where: { id: testUser.organizationId }, select: { timezone: true },
+  });
+  const quoteToday = Temporal.Now.plainDateISO(quoteZone);
+  const defaultValidity = quoteToday.add({ days: 30 }).toString();
+  const customValidity = quoteToday.add({ days: 10 }).toString();
+  let buyerId;
+  for (const repeat of [false, true]) {
+    await page.getByRole("link",{name:"New proposal",exact:true}).click();
+    const proposal = page.locator("form").filter({has:page.getByRole("button",{name:"Save proposal"})});
+    await proposal.waitFor();
+    assert.equal(await proposal.locator('[name="sourceId"]').count(), 0);
+    assert.equal(await proposal.getByLabel("Valid until").inputValue(), defaultValidity);
+    assert.match(await proposal.getByLabel("Terms and scope").inputValue(), /additional work/);
+    if (repeat) {
+      await proposal.locator('[name="customerId"]').selectOption(buyerId);
+      assert.equal(await proposal.locator('[name="customerName"]').count(), 0);
+    } else {
+      await proposal.getByLabel("Customer name").fill(directCustomerName);
+      await proposal.getByLabel("Phone").fill("+1 202 555 0175");
+    }
+    const title = repeat ? "Repeat order" : "Direct service";
+    await proposal.getByLabel("Proposal title").fill(title);
+    await proposal.locator('[name="due"]').fill(customValidity);
+    await proposal.locator('[name="terms"]').fill("Service and setup");
+    await proposal.locator('[name="product"]').selectOption(service.id);
+    if (process.env.VISUAL_CHECK && !repeat) await page.screenshot({path:".next/direct-proposal.png",fullPage:true});
+    await proposal.getByRole("button",{name:"Save proposal"}).click();
+    await page.waitForURL(url => /^\/quotes\/[a-f0-9-]+$/.test(url.pathname));
+    const saved = await db.workRecord.findUniqueOrThrow({where:{id:new URL(page.url()).pathname.split("/").pop()}});
+    assert.equal(saved.sourceId, null);
+    assert.equal(saved.fields.due, customValidity);
+    assert.equal(saved.fields.terms, "Service and setup");
+    assert.equal(saved.fields.salesChannel, "direct");
+    assert.equal(saved.fields.customer, directCustomerName);
+    if (repeat) assert.equal(saved.customerId, buyerId);
+    buyerId = saved.customerId;
+    await page.locator("summary").filter({hasText:"Record customer acceptance"}).click();
+    await page.getByLabel("Customer name, confirmation date and reference").fill("Walk-in confirmation");
+    await page.getByRole("button",{name:"Record customer acceptance"}).click();
+    await page.waitForURL(url => /^\/orders\/[a-f0-9-]+$/.test(url.pathname));
+    const order = await db.workRecord.findUniqueOrThrow({where:{id:new URL(page.url()).pathname.split("/").pop()}});
+    assert.equal(order.ownerId,testUser.id);
+    assert.equal(order.customerId,buyerId);
+    assert.equal(order.sourceId,saved.id);
+    if (repeat) await page.getByRole("button",{name:"Use full balance"}).click();
+    else await page.getByLabel("Advance received (LKR)").fill("400");
+    await page.getByLabel("Payment method").selectOption("cash");
+    await page.getByLabel("Receipt or transaction reference").fill("DIRECT-"+order.number);
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button",{name:"Record advance and send to Operations"}).click();
+    await page.getByRole("heading",{name:"Payment summary"}).waitFor();
+    await directMenu.click();
+    const directRow = page.locator("tbody:visible tr").filter({hasText:title});
+    await directRow.getByText(repeat ? "paid in full" : "partially paid",{exact:true}).waitFor();
+    assert.equal(await directRow.locator("td").nth(6).innerText(),repeat ? "LKR 0.00" : "LKR 800.00");
+  }
+  assert.equal(await pipelineCount(),initialPipeline);
+  assert.equal(await db.workRecord.count({where:{kind:"customers",title:directCustomerName}}),1);
+  if (process.env.VISUAL_CHECK) await page.screenshot({path:".next/direct-list.png",fullPage:true});
+  for (const path of ["/sales/prospects","/dashboard","/dashboard/business-performance?view=activity","/dashboard/business-performance?view=performance"]) {
+    await page.goto(origin+path);
+    const directCard = page.locator("main a.panel").filter({hasText:"Direct Business"});
+    assert.equal(await directCard.locator("strong").innerText(),"2");
+    await directCard.click();
+    await page.getByRole("heading",{name:"Direct proposals (2)"}).waitFor();
+  }
+  console.log("Direct Business proposals, repeat customers, partial and full payment and dashboard totals passed");
+  const quoteBuyer = {...priorSale, ownerId:testUser.id, customerId:buyerId};
+  const quoteLead = await db.workRecord.create({
+    data:{...quoteBuyer,kind:"leads",status:"qualified",number:"LEA-FIND-01",title:"Website redesign"},
+  });
+  const renewalSource = await db.workRecord.create({
+    data:{...quoteBuyer,kind:"renewals",status:"due",number:"REN-FIND-02",title:"Hosting renewal"},
+  });
+  await db.workRecord.create({
+    data:{...priorSale,customerId:buyerId,kind:"leads",status:"qualified",number:"LEA-HIDDEN",title:"Private opportunity"},
+  });
+  await page.goto(origin+"/quotes/new?source="+quoteLead.id);
+  const related = page.getByRole("combobox",{name:"Related record"});
+  const quoteForm = page.locator("form").filter({has:related});
+  assert.equal(await quoteForm.getByLabel("Valid until").inputValue(), defaultValidity);
+  const defaultTerms = await quoteForm.getByLabel("Terms and scope").inputValue();
+  assert.match(defaultTerms, /products, services and quantities/);
+  const sourceIdField = quoteForm.locator("input[name=sourceId]");
+  assert.equal(await sourceIdField.inputValue(),quoteLead.id);
+  assert.match(await related.inputValue(), /Website redesign/);
+  await related.fill("LEA-HIDDEN");
+  await page.getByText("No matching leads or renewals").waitFor();
+  assert.equal(await sourceIdField.inputValue(),"");
+  assert.equal(await related.evaluate(input => input.checkValidity()),false);
+  await related.press("Escape");
+  assert.equal(await sourceIdField.inputValue(),quoteLead.id);
+  await related.fill("ren-find-02");
+  await page.getByRole("option",{name:/Hosting renewal/}).click();
+  assert.equal(await sourceIdField.inputValue(),renewalSource.id);
+  await related.fill("Walk-in Sales");
+  const relatedOptions = page.getByRole("listbox",{name:"Leads and renewals"});
+  await relatedOptions.getByRole("option",{name:/Website redesign/}).waitFor();
+  assert.equal(await relatedOptions.getByRole("option").count(),2);
+  if (process.env.VISUAL_CHECK) await page.screenshot({path:".next/quote-search.png"});
+  await related.fill("REDESIGN");
+  await relatedOptions.getByRole("option",{name:/Website redesign/}).waitFor();
+  await related.press("Enter");
+  assert.equal(await sourceIdField.inputValue(),quoteLead.id);
+  await quoteForm.locator('[name="title"]').fill("Search test quote");
+  await quoteForm.locator('[name="product"]').selectOption(service.id);
+  await quoteForm.getByRole("button",{name:"Save",exact:true}).click();
+  await page.waitForURL(url => /^\/quotes\/[a-f0-9-]+$/.test(url.pathname));
+  const linkedQuote = await db.workRecord.findUniqueOrThrow({where:{id:new URL(page.url()).pathname.split("/").pop()}});
+  assert.equal(linkedQuote.sourceId,quoteLead.id);
+  assert.equal(linkedQuote.customerId,buyerId);
+  assert.equal(linkedQuote.fields.due, defaultValidity);
+  assert.equal(linkedQuote.fields.terms, defaultTerms);
+  console.log("Quote related record search, permissions, preselection and saving passed");
+  const quoteTemplate = await db.workRecord.create({
+    data: { ...priorSale, kind: "templates", status: "published", number: "TPL-QUOTE-01",
+      title: "Service terms", fields: { type: "quote terms", body: "Service includes installation." } },
+  });
+  await page.goto(origin + "/quotes/new?template=" + quoteTemplate.id);
+  assert.equal(await quoteForm.getByLabel("Valid until").inputValue(), defaultValidity);
+  assert.equal(await quoteForm.getByLabel("Terms and scope").inputValue(), quoteTemplate.fields.body);
+  console.log("Quote defaults, custom validity, editable terms and published template passed");
   await page.request.post(origin + "/api/auth/sign-out", { ...options, data: {} });
   assert.equal((await recover()).ok(), false);
   const reset = await page.request.post(origin + "/api/auth/request-password-reset", {
