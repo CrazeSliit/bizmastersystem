@@ -188,64 +188,6 @@ input[type="checkbox"] {
 .brand-mark {
   display: none;
 }
-.document-preview {
-  width: min(100%, 794px);
-  justify-self: center;
-  grid-template-columns: minmax(0, 1fr);
-}
-.document-preview article {
-  background: white;
-  color: #132443;
-  --sub: #53657c;
-  --edge: #dde5ef;
-  --canvas: #f5f8fc;
-  color-scheme: light;
-}
-.document-preview .panel {
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-}
-.document-preview .panel + .panel {
-  border-top: 1px solid var(--edge);
-}
-.order-preview-totals {
-  justify-self: end;
-  width: min(100%, 390px);
-  margin: 0;
-  break-inside: avoid;
-  font-variant-numeric: tabular-nums;
-}
-.order-preview-totals > div {
-  padding: 6px 14px;
-  gap: 4px 12px;
-}
-.order-preview-totals dd {
-  margin: 0 0 0 auto;
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-.order-preview-totals .balance-due {
-  margin-top: 6px;
-  padding-block: 12px;
-  border-top: 1px solid #ded2eb;
-  background: #f3eff9;
-  color: var(--brand-purple);
-  font-size: 17px;
-  font-weight: 650;
-}
-.letterhead {
-  width: 100%;
-  height: auto;
-  break-after: avoid;
-}
-@media screen {
-  .document-preview article {
-    box-shadow: 0 6px 28px #3113430d;
-    border: 1px solid var(--edge);
-  }
-}
 .access {
   display: grid;
   place-items: center;
@@ -763,16 +705,6 @@ table:has(.prospect-age[data-time="Elapsed"]) th:last-child,
 }
 @media (max-width: 540px) {
   .prospect-pie { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-}
-.activity-sources {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(170px, 23%);
-  gap: 18px;
-}
-.activity-sources .metric { align-content: center; }
-.activity-sources .metric strong { font-size: 28px; }
-@media (max-width: 1040px) {
-  .activity-sources { grid-template-columns: minmax(0, 1fr); }
 }
 .prospect-sources {
   display: grid;
@@ -1478,6 +1410,23 @@ meter::-webkit-meter-optimum-value {
 }
 .business-filters > small { flex-basis: 100%; }
 .business-filters > label:last-of-type { flex-basis: 210px; }
+.activity-section-heading {
+  font-size: clamp(1.375rem, 2vw, 1.5rem);
+  line-height: 1.25;
+  font-weight: 700;
+}
+.direct-sales .grid2 { align-items: stretch; }
+.direct-sales .stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.direct-sales .stats > :only-child { grid-column: 1 / -1; }
+.direct-sales .monitor-bars > div:first-child i { background: #159b83; }
+.direct-sales .monitor-bars > div:nth-child(2) i { background: #418ce2; }
+.direct-sales .monitor-bars > div:nth-child(3) i { background: #d48b29; }
+@media (max-width: 1160px) {
+  .direct-sales .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 540px) {
+  .direct-sales .stats { grid-template-columns: minmax(0, 1fr); }
+}
 .business-frame {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1539,6 +1488,24 @@ meter::-webkit-meter-optimum-value {
 .dashboard-stats .metric:nth-child(2) { --tone: #387ed8; }
 .dashboard-stats .metric:nth-child(3) { --tone: #0d9983; }
 .dashboard-stats .metric:nth-child(4) { --tone: #df912b; }
+.dashboard-stats.payment-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.payment-cards .metric:first-child { --tone: #387ed8; }
+.payment-cards .metric:nth-child(2) { --tone: #df912b; }
+.subscription-sales td:not(:first-child),
+.subscription-sales th:not(:first-child) { text-align: right; }
+.subscription-sales tbody tr:last-child { font-weight: 650; }
+@media (max-width: 640px) {
+  .subscription-sales, .subscription-sales tbody { display: block; }
+  .subscription-sales thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .subscription-sales tr { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--edge); }
+  .subscription-sales td { padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .subscription-sales td:first-child { font-weight: 650; }
+  .subscription-sales td:not(:first-child) { display: flex; justify-content: space-between; gap: 8px; }
+  .subscription-sales td:not(:first-child)::before { content: attr(data-label); color: var(--sub); text-align: left; }
+}
+@media (max-width: 760px) {
+  .dashboard-stats.payment-cards { grid-template-columns: minmax(0, 1fr); }
+}
 .dashboard-stats .metric > span { font-weight: 600; }
 .dashboard-stats svg {
   flex: none;

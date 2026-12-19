@@ -1,19 +1,21 @@
 ﻿import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Activity, ChartNoAxesCombined, ArrowLeft } from "lucide-react";
+import { Activity, ChartNoAxesCombined, ArrowLeft, Wallet, Clock3, CircleCheck } from "lucide-react";
 import { can, type Member } from "@/lib/access";
 import { isSalesperson } from "@/lib/permissions";
 import { modules, recordLabel, recordPath, displayStage } from "@/lib/modules";
-import { metrics, periods, periodReceivables } from "@/lib/metrics";
+import { directSaleCounts, metrics, periods, periodReceivables } from "@/lib/metrics";
 import { getDb } from "@/lib/db";
 import { scope, visible } from "@/lib/records";
 import { followupSections, openFollowups, scheduledSection } from "@/lib/followups";
 import { FollowupCategories } from "./followup-categories";
-import { DirectBusinessCard, directCounts, directHref, directPath } from "./direct-card";
-import { emptyOrderTotals, orderTotals } from "@/lib/invoicing";
+import { DirectBusinessCard, directCounts, directHref, directOrderTotals, directPath } from "./direct-card";
+import { DirectSales } from "./direct-sales";
+import { emptyOrderTotals, orderTotals, type OrderTotals } from "@/lib/invoicing";
 import {
   Heading,
   Card,
+  Badge,
   Table,
   Pager,
   date,
@@ -23,13 +25,62 @@ import {
 } from "./shared";
 import { Bars, canMonitor, dashboardSalespeople } from "./monitoring";
 import { SellerFilter } from "./seller-filter";
-import { money } from "@/lib/pricing";
+import { Amount, money } from "@/lib/pricing";
 import { businessQuery, dashboardFilters, personalFilters } from "./dashboard-filters";
 import { PeriodFields } from "./period-fields";
 import { StatusRing } from "./charts";
 import { ProspectPie, prospectSourceFilters } from "./prospect-sources";
 
 const home = "/dashboard/business-performance";
+
+function billingCycle(months: number) {
+  if (months === 1) return "Monthly";
+  if (months === 3) return "Quarterly";
+  if (months === 12) return "Yearly";
+  return `Every ${months} months`;
+}
+
+function PaymentCards({ totals }: { totals: OrderTotals }) {
+  const cards = [
+    {
+      label: "Advances received",
+      amount: totals.advances,
+      count: totals.advanceCount,
+      detail: "with an advance",
+      Icon: Wallet,
+    },
+    {
+      label: "Outstanding",
+      amount: totals.due,
+      count: totals.dueCount,
+      detail: "with a balance due",
+      Icon: Clock3,
+    },
+    {
+      label: "Full payments received",
+      amount: totals.full,
+      count: totals.fullCount,
+      detail: "paid in full, including advances",
+      Icon: CircleCheck,
+    },
+  ];
+  return (
+    <section className="stats dashboard-stats payment-cards" aria-label="Order payment totals">
+      {cards.map(({ label, amount, count, detail, Icon }) => (
+        <div className="panel metric" key={label}>
+          <span>
+            {label}
+            <Icon aria-hidden="true" />
+          </span>
+          <strong>{money(amount)}</strong>
+          <small>
+            {count} {count === 1 ? "order" : "orders"} {detail}
+          </small>
+        </div>
+      ))}
+    </section>
+  );
+}
 
 export async function BusinessPerformance({
   member,
@@ -123,7 +174,8 @@ export async function BusinessPerformance({
     });
 
     const showFollowups = kinds.includes("followups");
-    const [counts, sourceCounts, followupRows, openTabs, direct] = await Promise.all([
+    const directFilters = { ownerId, createdAt: range.window };
+    const [counts, sourceCounts, followupRows, openTabs, direct, directOrders, directSales] = await Promise.all([
       db.workRecord.groupBy({
         by: ["ownerId", "kind", "status"],
         where: {
@@ -158,8 +210,16 @@ export async function BusinessPerformance({
           .filter((section) => section.key !== "other")
           .map((section) => openFollowups(db, member, section, ownerId)),
       ),
-      admin ? directCounts(member, { ownerId, createdAt: range.window }) : null,
+      kinds.includes("quotes") ? directCounts(member, directFilters) : null,
+      kinds.includes("quotes") && kinds.includes("orders")
+        ? directOrderTotals(member, ownerId, directFilters)
+        : null,
+      directSaleCounts(member, range.window, ownerId),
     ]);
+    for (const [ownerId, _count] of directSales.bySeller) {
+      if (kinds.includes("prospects")) counts.push({ ownerId, kind: "prospects", status: "converted", _count });
+      if (kinds.includes("leads")) counts.push({ ownerId, kind: "leads", status: "won", _count });
+    }
     const bySeller = new Map<string, Map<string, number>>();
     const byStage = new Map<string, Map<string, number>>();
     for (const row of counts) {
@@ -184,7 +244,7 @@ export async function BusinessPerformance({
         activityPath(kind) +
         (kind === "activities"
           ? "?period=custom&" + dates
-          : ["quotes", "prospects"].includes(kind)
+          : ["quotes", "prospects", "leads"].includes(kind)
             ? "?" + dates
             : ""),
     }));
@@ -214,30 +274,7 @@ export async function BusinessPerformance({
             </p>
           )}
         </form>
-        <nav className="panel stats" aria-label="Sales Activities">
-          {["prospects", "leads", "quotes", "orders", "followups"]
-            .filter((kind) => can(member, kind + ".view"))
-            .map((kind) => (
-              <Link className="secondary" key={kind} href={activityPath(kind)}>
-                {recordLabel(kind, !admin)}
-              </Link>
-            ))}
-        </nav>
-
-        {showFollowups && (
-          <div className="stack">
-            <div className="between">
-              <h2>Open follow-ups</h2>
-              <small>Open tasks and suggested next steps across all dates</small>
-            </div>
-            <FollowupCategories
-              path="/followups"
-              tabs={openTabs}
-              filters={admin ? { seller: seller?.id ?? "all" } : undefined}
-            />
-          </div>
-        )}
-        {direct && (
+        {admin && direct && (
           <Card title="Activity by salesperson">
             <small>Records by current owner. Select a name to filter the charts.</small>
             <Table
@@ -252,12 +289,12 @@ export async function BusinessPerformance({
             />
           </Card>
         )}
-        <div className="activity-sources">
-          {kinds.includes("prospects") && <ProspectPie counts={sourceCounts} />}
-          <DirectBusinessCard member={member} range={range} ownerId={ownerId} total={direct?.total} />
-        </div>
+        {kinds.includes("prospects") && <ProspectPie counts={sourceCounts} />}
         <div className="grid2">
           <Card title="Records created">
+            {directSales.total > 0 && (
+              <small>Includes {directSales.total} direct {directSales.total === 1 ? "sale" : "sales"} booked in this period. Each counts as one prospect and one won lead.</small>
+            )}
             <Bars rows={activityRows} />
           </Card>
           {kinds.includes("leads") && (
@@ -278,6 +315,11 @@ export async function BusinessPerformance({
             </Card>
           )}
         </div>
+        {direct && (
+          <DirectSales counts={direct} totals={directOrders?.all}>
+            <DirectBusinessCard member={member} range={range} ownerId={ownerId} total={direct.total} />
+          </DirectSales>
+        )}
         {showFollowups && (
           <div className="grid2" role="region" aria-label="Follow-up charts">
             <StatusRing kind="followups" groups={followups} />
@@ -289,6 +331,29 @@ export async function BusinessPerformance({
                 <p>No follow-ups created in this period.</p>
               )}
             </Card>
+          </div>
+        )}
+        <nav className="panel stats" aria-label="Sales Activities">
+          {["prospects", "leads", "quotes", "orders", "followups"]
+            .filter((kind) => can(member, kind + ".view"))
+            .map((kind) => (
+              <Link className="secondary" key={kind} href={activityPath(kind)}>
+                {recordLabel(kind, !admin)}
+              </Link>
+            ))}
+        </nav>
+
+        {showFollowups && (
+          <div className="stack">
+            <div className="between">
+              <h2 className="activity-section-heading">Open follow-ups</h2>
+              <small>Open tasks and suggested next steps across all dates</small>
+            </div>
+            <FollowupCategories
+              path="/followups"
+              tabs={openTabs}
+              filters={admin ? { seller: seller?.id ?? "all" } : undefined}
+            />
           </div>
         )}
       </>
@@ -317,15 +382,16 @@ export async function BusinessPerformance({
     events: { some: { occurredAt: range.window, OR: milestones } },
   };
   const receivables = periodReceivables(member, range.window, ownerId);
-  const [cards, totals, sales, groups, projects, projectCount, direct] = await Promise.all([
+  const bookedOrders = can(member, "orders.view") ? {
+    ...scope(member, "orders"),
+    ownerId,
+    effectiveAt: range.window,
+    status: { not: "cancelled" },
+  } : null;
+  const [cards, totals, sales, groups, projects, projectCount, direct, renewals, subscriptions] = await Promise.all([
     metrics(member, period, range, { ownerId, receivables }),
     receivables,
-    admin ? orderTotals(db, organizationId, {
-      ...scope(member, "orders"),
-      ownerId,
-      effectiveAt: range.window,
-      status: { not: "cancelled" },
-    }) : null,
+    bookedOrders ? orderTotals(db, organizationId, bookedOrders) : null,
     db.workRecord.groupBy({
       by: ["kind", "status"],
       where: {
@@ -356,7 +422,29 @@ export async function BusinessPerformance({
     }),
     db.workRecord.count({ where: projectWhere }),
     admin ? directCounts(member, { ownerId, createdAt: range.window }) : null,
+    can(member, "renewals.view") ? db.workRecord.groupBy({
+      by: ["status"],
+      where: { ...scope(member, "renewals"), ownerId, dueAt: range.window },
+      _count: true,
+      _sum: { amount: true },
+      orderBy: { status: "asc" },
+    }) : null,
+    bookedOrders ? db.documentLine.groupBy({
+      by: ["intervalMonths"],
+      where: { organizationId, document: bookedOrders, intervalMonths: { gt: 0 } },
+      _sum: { quantity: true, total: true },
+      orderBy: { intervalMonths: "asc" },
+    }) : null,
   ]);
+  const cycles = subscriptions?.map(({ intervalMonths, _sum }) => {
+    const value = new Amount(String(_sum.total ?? 0));
+    return {
+      label: billingCycle(intervalMonths!),
+      units: new Amount(String(_sum.quantity ?? 0)),
+      value,
+      monthly: value.div(intervalMonths!),
+    };
+  });
   const financeRows = [
     { label: "Invoiced", amount: totals.gross },
     { label: "Payments less reversals", amount: totals.receipts },
@@ -414,8 +502,8 @@ export async function BusinessPerformance({
           Reset
         </Link>
         <small>
-          Showing {range.start} to {range.end}. Status filters apply to the
-          quotation and order charts.
+          Payment cards include payments through today for orders booked from {range.start} to {range.end}.
+          Status filters apply to the quotation and order charts.
         </small>
         {range.error && (
           <p role="alert" className="error">
@@ -433,6 +521,7 @@ export async function BusinessPerformance({
         ))}
         <DirectBusinessCard member={member} range={range} ownerId={ownerId} total={direct?.total} />
       </div>
+      {sales && <PaymentCards totals={sales.all} />}
       {sales && direct && (
         <Card title="Sales by salesperson">
           <small>
@@ -456,6 +545,54 @@ export async function BusinessPerformance({
               ];
             })}
           />
+        </Card>
+      )}
+      {cycles && (
+        <Card title="Subscriptions">
+          <div className="between">
+            <small>Recurring items sold in the selected period. Values include tax and discounts.</small>
+            {can(member, "contracts.view") && <Link href={recordPath("contracts")}>View all contracts</Link>}
+          </div>
+          {cycles.length ? (
+            <Table
+              className="subscription-sales"
+              columns={["Billing cycle", "Units sold", "Booked value", "Monthly equivalent"]}
+              rows={[
+                ...cycles.map(({ label, units, value, monthly }) => [
+                  label, units.toString(), money(value), money(monthly),
+                ]),
+                [
+                  <strong key="total">Total</strong>,
+                  Amount.sum(...cycles.map(row => row.units)).toString(),
+                  money(Amount.sum(...cycles.map(row => row.value))),
+                  money(Amount.sum(...cycles.map(row => row.monthly))),
+                ],
+              ]}
+            />
+          ) : <p>No subscriptions sold in this period.</p>}
+        </Card>
+      )}
+      {renewals && (
+        <Card title="Renewals">
+          <div className="between">
+            <small>Current status and contract value for renewals due in the selected period.</small>
+            <Link href={recordPath("renewals")}>View all renewals</Link>
+          </div>
+          {renewals.length ? (
+            <Table
+              columns={["Status", "Renewals", "Value"]}
+              rows={[
+                ...renewals.map(({ status, _count, _sum }) => [
+                  <Badge key={status} status={status} />, _count, money(_sum.amount ?? 0),
+                ]),
+                [
+                  <strong key="total">Total</strong>,
+                  renewals.reduce((sum, row) => sum + row._count, 0),
+                  money(Amount.sum(...renewals.map(row => row._sum.amount?.toString() ?? 0))),
+                ],
+              ]}
+            />
+          ) : <p>No renewals due in this period.</p>}
         </Card>
       )}
       <Card title="Introduced sales">

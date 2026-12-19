@@ -24,6 +24,7 @@ import { isOrgAdmin, isSalesperson } from "@/lib/permissions";
 import { UserSearch, Phone } from "lucide-react";
 import { FollowupCategories } from "./followup-categories";
 import { canMonitor, dashboardSalespeople } from "./monitoring";
+import { leadStages } from "./dashboard-filters";
 import { ProspectPie, prospectSourceFilters } from "./prospect-sources";
 import {
   modules, recordLabel, recordPath, editable, requiredReason, displayStage, prospectName, prospectTitles,
@@ -45,10 +46,11 @@ import {
 } from "./shared";
 import { Form } from "./controls";
 import { Document, ExtraFields, ProjectTasks, OrderPayment, DeliveryPlan } from "./commercial";
+import { printable } from "./document-preview";
 import { divisions } from "@/lib/operations";
 import { Conversation, inlineNotes } from "./conversation";
 import { money } from "@/lib/pricing";
-import { dateRange, periods } from "@/lib/metrics";
+import { dateRange, directSaleCounts, periods } from "@/lib/metrics";
 import { PeriodFields } from "./period-fields";
 import { FinanceSummary } from "./finance";
 import { SellerFilter } from "./seller-filter";
@@ -77,6 +79,7 @@ const derivedLabels: Values = {
   operationsTeams: "Operations teams",
   handover: "Sales order",
   customer: "Customer",
+  customerBusinessName: "Business name",
   acceptedEvidence: "Acceptance evidence",
   sentEvidence: "Delivery evidence",
   closedEvidence: "Sign-off",
@@ -137,7 +140,9 @@ export async function Choices({
   );
 }
 function ProspectNameFields({ row }: { row?: WorkRecord }) {
-  const salutation = (row?.fields as Values | undefined)?.salutation;
+  // Keep a retired title in the name input so editing the phone or source won't drop it.
+  const storedTitle = (row?.fields as Values | undefined)?.salutation;
+  const salutation = prospectTitles.find((title) => title === storedTitle);
   return (
     <div className="prospect-name">
       <Field
@@ -170,8 +175,14 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
             <input type="hidden" name="kind" value={kind} />
             <input type="hidden" name="priority" value="normal" />
             <ProspectNameFields />
-            <Field name="phone" label="Phone (optional)" type="tel" />
-            <Field {...source} options={source.options?.map((value) => [value, label(value)])} />
+            <div className="grid2">
+              <Field name="businessName" label="Company name" />
+              <Field {...source} options={source.options?.map((value) => [value, label(value)])} />
+              <Field name="phone" label="Phone (optional)" type="tel" />
+              <Field name="email" label="Email" type="email" />
+            </div>
+            <Field name="street" label="Address" placeholder="Street, city and postal code (optional)" />
+            <Field name="notes" label="Notes" type="textarea" />
           </Form>
         </Card>
       </div>
@@ -236,7 +247,12 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
             <>
               <input type="hidden" name="channel" value="direct" />
               <h2>Customer</h2>
-              <DirectCustomer customers={customers} initialId={sourceId} canCreate={can(member, "customers.create")} />
+              <DirectCustomer
+                customers={customers}
+                initialId={sourceId}
+                canCreate={can(member, "customers.create")}
+                canUpdate={can(member, "customers.update")}
+              />
               <h2>Proposal</h2>
             </>
           )}
@@ -707,7 +723,9 @@ export function filters({ member, kind, params }: View): Prisma.WorkRecordWhereI
     : {};
   return {
     AND: [scope(member, kind), search],
-    status: params.status || (kind === "prospects" ? { not: "converted" } : undefined),
+    status: kind === "leads" && params.status
+      ? { in: leadStages(params.status) }
+      : params.status || (kind === "prospects" ? { not: "converted" } : undefined),
     ownerId: params.mine ? member.id : undefined,
   };
 }
@@ -910,7 +928,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
     select: { id: true, displayName: true, normalizedEmail: true },
     orderBy: { displayName: "asc" },
   }) : [];
-  const filterCreated = adminQuotes || (isSalesperson(member) && kind === "quotes");
+  const filterCreated = kind === "leads" || adminQuotes || (isSalesperson(member) && kind === "quotes");
   const prospectPeriod = params.period === "all" || period !== "all"
     ? period
     : params.from || params.to ? "custom" : "month";
@@ -927,14 +945,14 @@ async function List({ member, kind, params: query, mode, seller }: View & {
   const priorities = mod.fields.find((field) => field.name === "priority")?.options ?? [];
   const priority = priorities.find((value) => value === params.priority);
   if (prospectDates && priority) base.fields = { path: ["priority"], equals: priority };
-  const quoteDates = filterCreated && (params.from || params.to)
+  const createdDates = filterCreated && (params.from || params.to)
     ? dateRange(zone, "custom", params.from || params.to, params.to || params.from) : undefined;
   if (adminQuotes && params.seller) {
     base.createdBy = creators.find(person => person.id === params.seller)?.id ?? { in: [] };
   }
-  if (quoteDates) base.createdAt = quoteDates.error ? quoteDates.window : {
-    gte: params.from ? quoteDates.window.gte : undefined,
-    lt: params.to ? quoteDates.window.lt : undefined,
+  if (createdDates) base.createdAt = createdDates.error ? createdDates.window : {
+    gte: params.from ? createdDates.window.gte : undefined,
+    lt: params.to ? createdDates.window.lt : undefined,
   };
   const where: Prisma.WorkRecordWhereInput = followups
     ? { AND: [base, scheduledSection(followups.current)] }
@@ -967,7 +985,9 @@ async function List({ member, kind, params: query, mode, seller }: View & {
       : calendar
         ? { dueAt: "asc" as const }
         : { createdAt: "desc" as const };
-  const [allSourcesTotal, rows, groups, orderSummary, sourceCounts] = await Promise.all([
+  const includeDirect = (kind === "prospects" && !priority && (!params.status || params.status === "converted"))
+    || (kind === "leads" && leadStages(params.status).includes("won"));
+  const [allSourcesTotal, rows, groups, orderSummary, sourceCounts, directSales] = await Promise.all([
     db.workRecord.count({ where }),
     db.workRecord.findMany({
       where: listWhere,
@@ -982,6 +1002,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
     db.workRecord.groupBy({ by: ["status"], where: listWhere, _count: true, _sum: { amount: true } }),
     kind === "orders" ? orderTotals(db,member.organizationId,where) : null,
     Promise.all(sourceCards.map(({ filter }) => db.workRecord.count({ where: filter }))),
+    includeDirect ? directSaleCounts(member, base.createdAt, params.mine ? member.id : undefined, params.q) : null,
   ]);
   const total = selectedSource ? sourceCounts[sourceCards.indexOf(selectedSource)] : allSourcesTotal;
   const steps = followups?.items.slice(0, suggestionSize) ?? [];
@@ -1107,7 +1128,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           <Link className="panel" href={sourceHref()} aria-current={!selectedSource ? "page" : undefined}>
             <UserSearch aria-hidden="true" />
             <span>Total Prospects</span>
-            <strong>{allSourcesTotal}</strong>
+            <strong>{allSourcesTotal + (directSales?.total ?? 0)}</strong>
           </Link>
           {sourceCards.map(({ key, name, Icon }, index) => (
             <Link key={key} className="panel" href={sourceHref(key)}
@@ -1120,6 +1141,12 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           <DirectBusinessCard member={member} prospect ownerId={params.mine ? member.id : undefined}
             range={prospectPeriod === "all" ? undefined : prospectDates ?? undefined} />
         </nav>
+      )}
+      {kind === "prospects" && !!directSales?.total && !selectedSource && (
+        <small>
+          Total Prospects includes {directSales.total} direct {directSales.total === 1 ? "sale" : "sales"} counted as converted.
+          The table lists prospect records only.
+        </small>
       )}
       {sourceCards.length > 0 && <ProspectPie counts={sourceCounts} />}
       {kind === "customers" && params.imported && (
@@ -1204,6 +1231,10 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           )}
           <select name="status" aria-label="Status" defaultValue={params.status}>
             <option value="">All statuses</option>
+            {kind === "leads" && <>
+              <option value="open">Open leads</option>
+              <option value="closed">Closed leads</option>
+            </>}
             {statuses.map((s) => (
               <option value={s} key={s}>
                 {label(displayStage(kind, s))}
@@ -1235,6 +1266,14 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           )}
         </Filter>}
         {invalidMonth && <p role="alert" className="error">Invalid month. Showing this month instead.</p>}
+        {kind === "leads" && !!directSales?.total && !board && (
+          <div className="panel between">
+            <strong>Total leads {total + directSales.total}</strong>
+            <small>
+              {total} lead {total === 1 ? "record" : "records"} and {directSales.total} direct {directSales.total === 1 ? "sale" : "sales"} counted as won
+            </small>
+          </div>
+        )}
         {orderSummary && <section aria-label="Order payment totals">
           <OrderSummary totals={orderSummary.all}/>
           <small>Total received includes advances. Paid in full shows the value of fully paid orders.</small>
@@ -1244,7 +1283,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           <small>Filtered by effective date, or creation date for unposted records. Invoice balances are current through today.</small>
           <FinanceSummary member={member} kind={kind} where={where} groups={groups} />
         </>}
-        {quoteDates?.error && <p role="alert" className="error">{quoteDates.error}</p>}
+        {createdDates?.error && <p role="alert" className="error">{createdDates.error}</p>}
         {board ? (
           <div className="board">
             {statuses.map((s) => (
@@ -1409,14 +1448,7 @@ export async function Records({
   const row = await getDb().workRecord.findFirst({ where: { ...scope(member, kind), id: item } });
   if (!row) notFound();
   if (operation === "edit") return <Editor {...view} row={row} />;
-  if (
-    operation === "preview" &&
-    (["quotes", "orders", "invoices", "packages", "price-lists", "renewals", "contracts"].includes(
-      kind,
-    ) ||
-      (kind === "payments" && ["posted", "reconciled", "reversed"].includes(row.status)) ||
-      (kind === "credit-notes" && row.status === "issued"))
-  )
+  if (operation === "preview" && printable(row))
     return <Document member={member} row={row} preview />;
   if (operation) notFound();
   return <Detail member={member} kind={kind} row={row} />;

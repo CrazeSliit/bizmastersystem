@@ -269,12 +269,28 @@ async function save(ctx: Context, form: FormData, input: Values) {
       if (source?.kind === "renewals")
         check(["due", "upcoming", "quoted"].includes(source.status), "This cycle is already accepted.");
       if (direct) customerId = row ? row.customerId : input.customerId;
+      const customerNote = direct && !row
+        ? string(input.customerNote).replace(/\r\n?/g, "\n").trim()
+        : "";
       const customer = direct && !row && input.customerId === "new"
-        ? await createDirectCustomer(ctx, input)
+        ? await createDirectCustomer(ctx, { ...input, customerNote })
         : await sourceFor(ctx, { sourceId: customerId! }, ["customers"]);
       if (direct) {
         check(customer.status === "active", "Choose an active customer.");
+        if (input.customerId !== "new" && customerNote) {
+          const writable = await tx.workRecord.findFirst({
+            where: { ...scope(member, "customers", "update"), id: customer.id },
+            select: { id: true },
+          });
+          check(writable, "You need permission to add notes to this customer.");
+          const fields = fieldsOf(customer);
+          const notes = [fields.notes, customerNote].filter(Boolean).join("\n\n");
+          check(notes.length <= 3000, "Keep the customer's combined notes within 3,000 characters.");
+          await update(ctx, customer, { fields: { ...fields, notes } });
+        }
         customerId = customer.id;
+        const businessName = fieldsOf(customer).businessName;
+        if (businessName && businessName !== customer.title) f.customerBusinessName = businessName;
       }
       f.customer = customer.title;
       f.address = fieldsOf(customer).street || "";

@@ -5,15 +5,18 @@ import { useState } from "react";
 export function DirectCustomer({
   customers,
   canCreate,
+  canUpdate,
   initialId,
 }: {
   customers: { id: string; title: string; number: string }[];
   canCreate: boolean;
+  canUpdate: boolean;
   initialId?: string;
 }) {
   const [selected, setSelected] = useState(
     customers.find((c) => c.id === initialId)?.id ?? (canCreate ? "new" : ""),
   );
+  const [businessName, setBusinessName] = useState("");
   return (
     <div className="grid2">
       <label>
@@ -22,7 +25,10 @@ export function DirectCustomer({
           name="customerId"
           required
           value={selected}
-          onChange={(e) => setSelected(e.target.value)}
+          onChange={(e) => {
+            setSelected(e.target.value);
+            setBusinessName("");
+          }}
         >
           {canCreate ? (
             <option value="new">New customer</option>
@@ -39,15 +45,20 @@ export function DirectCustomer({
       {selected === "new" && (
         <>
           <label>
-            Customer type
-            <select name="customerType">
-              <option value="business">Business</option>
-              <option value="individual">Individual</option>
-            </select>
+            Business name
+            <textarea
+              name="businessName"
+              rows={2}
+              maxLength={255}
+              autoComplete="organization"
+              placeholder="Leave blank for an individual"
+              value={businessName}
+              onChange={(e) => setBusinessName(e.target.value)}
+            />
           </label>
           <label>
             Customer name
-            <input name="customerName" maxLength={255} required />
+            <input name="customerName" maxLength={255} required={!businessName.trim()} />
           </label>
           <label>
             Phone
@@ -61,14 +72,29 @@ export function DirectCustomer({
             Email
             <input name="email" type="email" maxLength={255} />
           </label>
-          <details>
-            <summary>Possible duplicate</summary>
-            <label>
-              Reason to keep a possible duplicate
-              <input name="reason" maxLength={255} />
-            </label>
-          </details>
         </>
+      )}
+      {(selected === "new" || (selected && canUpdate)) && (
+        <label key={selected} style={{ gridColumn: "1 / -1" }}>
+          Customer note
+          <textarea
+            name="customerNote"
+            rows={3}
+            maxLength={3000}
+            placeholder={selected === "new"
+              ? "Add a note to the customer record"
+              : "Add to this customer's existing notes"}
+          />
+        </label>
+      )}
+      {selected === "new" && (
+        <details>
+          <summary>Possible duplicate</summary>
+          <label>
+            Reason to keep a possible duplicate
+            <input name="reason" maxLength={255} />
+          </label>
+        </details>
       )}
     </div>
   );

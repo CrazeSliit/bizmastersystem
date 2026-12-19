@@ -6,6 +6,7 @@ import { scope, localTime } from "./records";
 import { can, type Member } from "./access";
 import { isSalesperson } from "./permissions";
 import { recordPath } from "./modules";
+import type { Prisma } from "./generated/prisma/client";
 
 export const periods = {
   today: "Today",
@@ -73,6 +74,46 @@ export function dateRange(timezone: string, key: string, from?: string, to?: str
 }
 
 type SalesOwners = string | { in: string[] };
+
+export function directProposals(member: Member) {
+  return {
+    ...scope(member, "quotes"),
+    sourceId: null,
+    fields: { path: ["salesChannel"], equals: "direct" },
+  };
+}
+
+// A direct order skips the prospect and lead records. Count it once at booking,
+// independently of the proposal date and the number of receipts or order lines.
+export async function directSaleCounts(
+  member: Member,
+  window?: Prisma.WorkRecordWhereInput["effectiveAt"],
+  ownerId?: SalesOwners,
+  search?: string,
+) {
+  const q = search?.trim().slice(0, 128);
+  const rows = await getDb().workRecord.groupBy({
+    by: ["ownerId"],
+    where: {
+      ...scope(member, "orders"),
+      ownerId,
+      effectiveAt: window ?? { not: null },
+      status: { in: ["confirmed", "handed_over", "completed"] },
+      source: { ...directProposals(member), status: "accepted" },
+      AND: q ? [{
+        OR: [
+          { title: { contains: q, mode: "insensitive" } },
+          { number: { contains: q, mode: "insensitive" } },
+          { fields: { path: ["customer"], string_contains: q, mode: "insensitive" } },
+        ],
+      }] : undefined,
+    },
+    _count: true,
+  });
+  const total = rows.reduce((sum, row) => sum + row._count, 0);
+  const bySeller = new Map(rows.map(row => [row.ownerId, row._count]));
+  return { total, bySeller };
+}
 
 // Select sales by booking date, then deduct all payments and credits posted to date.
 export async function periodReceivables(
@@ -219,18 +260,21 @@ export async function metrics(
     });
   }
   if (context !== "dashboard" && can(member, "leads.view")) {
-    const groups = await db.workRecord.groupBy({
-      by: ["status"],
-      where: {
-        ...scope(member, "leads"),
-        ownerId: sales?.ownerId,
-        effectiveAt: window,
-        status: { in: ["won", "lost"] },
-      },
-      _count: true,
-    });
-    const wins = groups.find((g) => g.status === "won")?._count ?? 0;
-    const total = groups.reduce((n, g) => n + g._count, 0);
+    const [groups, direct] = await Promise.all([
+      db.workRecord.groupBy({
+        by: ["status"],
+        where: {
+          ...scope(member, "leads"),
+          ownerId: sales?.ownerId,
+          effectiveAt: window,
+          status: { in: ["won", "lost"] },
+        },
+        _count: true,
+      }),
+      directSaleCounts(member, window, sales?.ownerId),
+    ]);
+    const wins = (groups.find((g) => g.status === "won")?._count ?? 0) + direct.total;
+    const total = groups.reduce((n, g) => n + g._count, direct.total);
     cards.push({
       name: "Win rate",
       value: total ? ((100 * wins) / total).toFixed(1) + "%" : "—",

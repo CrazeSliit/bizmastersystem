@@ -15,6 +15,8 @@ export function getDb(): PrismaClient {
     {
       connectionString,
       enableChannelBinding: true,
+      // Prisma can submit multiple relation reads on a single transaction connection.
+      pipeline: true,
       connectionTimeoutMillis: 15_000,
     },
     { schema },

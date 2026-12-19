@@ -304,7 +304,7 @@ export async function assign(ctx: Context, form: FormData) {
   await update(ctx, record, { ownerId: person.id }, text.parse(input.reason), "assign");
   return recordPath(kind, record.id);
 }
-async function customerDetails(ctx: Context, row: WorkRecord) {
+async function customerDetails(ctx: Context, row: WorkRecord, allowAddressOnly = false) {
   const { tx } = ctx;
   const { id: customerId, organizationId } = row;
   const f = row.fields as Values;
@@ -318,6 +318,8 @@ async function customerDetails(ctx: Context, row: WorkRecord) {
   };
   if (contact) await tx.contact.update({ where: { id: contact.id }, data });
   else if (f.email || f.phone || f.contact) await tx.contact.create({ data: { ...where, ...data } });
+  // A prospect's free-form address stays on the customer until billing details are complete.
+  if (allowAddressOnly && !f.city && !f.country) return;
   if (f.street || f.city || f.country) {
     check(f.city && f.country && f.street, "Enter street, city and country together.");
     const address = await tx.address.findFirst({
@@ -360,11 +362,16 @@ async function checkDuplicate(
 }
 
 export async function createDirectCustomer(ctx: Context, input: Values) {
-  const title = text.parse(input.customerName);
+  const businessName = input.businessName?.trim().replace(/\s+/g, " ");
+  const name = input.customerName?.trim() || businessName;
+  check(name, "Enter a customer name or business name.");
+  const title = text.parse(name);
   const form = new FormData();
-  form.set("type", input.customerType);
+  form.set("type", businessName ? "business" : input.customerType || "individual");
+  if (businessName) form.set("businessName", businessName);
   form.set("source", "direct");
   form.set("consent", "unknown");
+  if (input.customerNote) form.set("notes", input.customerNote);
   for (const key of ["phone", "email", "contact"]) if (input[key]) form.set(key, input[key]);
   const fields = parseFields("customers", form);
   await checkDuplicate(ctx, "customers", title, fields, input.reason);
@@ -414,7 +421,10 @@ export async function crmWrite(ctx: Context, form: FormData) {
           customerId,
           sourceId: kind === "leads" ? null : source?.id,
         });
-    if (kind === "customers") await customerDetails(ctx, saved);
+    if (kind === "customers") {
+      const previous = row?.fields as Values | undefined;
+      await customerDetails(ctx, saved, !!previous?.street && !previous.city && !previous.country);
+    }
     await follow(ctx, saved, input);
     return input.again ? recordPath(kind, "new") : recordPath(kind, saved.id);
   }
@@ -443,7 +453,7 @@ export async function crmWrite(ctx: Context, form: FormData) {
             fields: { ...fields, type: "business", consent: "unknown" },
           });
       check(customer.status === "active", "Choose an active customer.");
-      if (!input.customerId) await customerDetails(ctx, customer);
+      if (!input.customerId) await customerDetails(ctx, customer, true);
       const amount = z
         .string()
         .regex(/^\d{1,13}(\.\d{1,4})?$/)

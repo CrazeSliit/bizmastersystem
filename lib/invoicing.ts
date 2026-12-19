@@ -82,6 +82,7 @@ export function emptyOrderTotals() {
     received: new Amount(0),
     full: new Amount(0),
     fullCount: 0,
+    partialCount: 0,
     due: new Amount(0),
     dueCount: 0,
   };
@@ -124,6 +125,7 @@ export async function orderTotals(
         sum.received = sum.received.plus(payment.received);
         sum.advances = sum.advances.plus(payment.advance);
         if (payment.advance.gt(0)) sum.advanceCount++;
+        if (payment.status === "partially_paid") sum.partialCount++;
         if (payment.status === "paid_in_full") {
           sum.fullCount++;
           sum.full = sum.full.plus(value);

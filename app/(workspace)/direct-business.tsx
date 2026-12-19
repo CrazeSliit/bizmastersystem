@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { directCounts, directHref, directPath, proposals } from "./direct-card";
+import { directCounts, directHref, directOrderTotals, directPath } from "./direct-card";
 import { notFound } from "next/navigation";
 import { can, type Member } from "@/lib/access";
 import { getDb } from "@/lib/db";
-import { emptyOrderTotals, orderPayments, orderTotals } from "@/lib/invoicing";
-import { periods } from "@/lib/metrics";
+import { emptyOrderTotals, orderPayments } from "@/lib/invoicing";
+import { directProposals, periods } from "@/lib/metrics";
 import { displayStage, recordPath } from "@/lib/modules";
 import { money } from "@/lib/pricing";
 import { scope } from "@/lib/records";
@@ -64,7 +64,7 @@ export async function DirectBusiness({
         ]
       : undefined,
   };
-  const where = { ...proposals(member), ...filters };
+  const where = { ...directProposals(member), ...filters };
   const [quotes, counts, sales] = await Promise.all([
     db.workRecord.findMany({
       where,
@@ -95,14 +95,7 @@ export async function DirectBusiness({
       },
     }),
     directCounts(member, filters),
-    admin
-      ? orderTotals(db, member.organizationId, {
-          ...scope(member, "orders"),
-          ownerId: teamOwners,
-          status: { not: "cancelled" },
-          source: where,
-        })
-      : null,
+    admin ? directOrderTotals(member, teamOwners, filters) : null,
   ]);
   const orders = quotes.flatMap((q) => q.children);
   const payments = await orderPayments(db, member.organizationId, orders);

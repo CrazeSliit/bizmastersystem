@@ -134,6 +134,11 @@ const palette: Record<string, string> = {
   new: "#418ce2",
   contacted: "#9262d8",
   converted: "#159b83",
+  won: "#159b83",
+  lost: "#db6077",
+  qualified: "#418ce2",
+  discovery: "#9262d8",
+  proposal: "#d48b29",
   disqualified: "#db6077",
   accepted: "#159b83",
   completed: "#159b83",
@@ -146,9 +151,10 @@ const palette: Record<string, string> = {
   rejected: "#db6077",
   cancelled: "#ac748a",
 };
-export function StatusRing({ kind, groups }: { kind: string; groups: Group[] }) {
+export function StatusRing({ kind, groups, title }: { kind: string; groups: Group[]; title?: string }) {
   const titles: Record<string, string> = {
     prospects: "Prospect status",
+    leads: "Lead status",
     quotes: "Quotation status",
     orders: "Order status",
     followups: "Follow-up status",
@@ -162,7 +168,7 @@ export function StatusRing({ kind, groups }: { kind: string; groups: Group[] }) 
     return { ...g, color, stop: color + " " + start + "% " + offset + "%" };
   });
   return (
-    <Card title={titles[kind]}>
+    <Card title={title ?? titles[kind]}>
       <small>Current status of records created in the selected period</small>
       <div className="status-ring">
         <div

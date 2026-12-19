@@ -94,6 +94,7 @@ export const modules: Record<string, Module> = {
     money: true,
     fields: [
       field("salutation", "Title", prospectTitles),
+      field("businessName", "Company name"),
       source,
       field("sourceDetails", "Source details", "textarea"),
       ...contactFields,
@@ -117,6 +118,7 @@ export const modules: Record<string, Module> = {
     initial: "active",
     fields: [
       field("type", "Customer type", ["business", "individual"], true),
+      field("businessName", "Business name"),
       field("legalName", "Legal name"),
       field("registration", "Registration number"),
       field("taxId", "Tax identifier"),

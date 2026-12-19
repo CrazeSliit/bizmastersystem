@@ -7,6 +7,12 @@ import { followupSections } from "@/lib/followups";
 import { can, type Member } from "@/lib/access";
 
 const stages = ["qualified", "discovery", "proposal", "negotiation", "won", "lost"];
+export function leadStages(stage?: string) {
+  if (stage === "open") return stages.slice(0, 4);
+  if (stage === "closed") return stages.slice(4);
+  return stage ? [stage] : stages;
+}
+
 const stageOptions = {
   open: "Open leads",
   closed: "Closed leads",
@@ -27,14 +33,7 @@ export function dashboardFilters(params: Params, timezone: string) {
   const range = dateRange(timezone, period, params.from, params.to);
   const stage = params.stage && Object.hasOwn(stageOptions, params.stage) ? params.stage : "";
   const due = params.due && Object.hasOwn(dueOptions, params.due) ? params.due : "";
-  const statuses =
-    stage === "open"
-      ? stages.slice(0, 4)
-      : stage === "closed"
-        ? stages.slice(4)
-        : stage
-          ? [stage]
-          : stages;
+  const statuses = leadStages(stage);
   const today = dateRange(timezone, "today").window;
   const now = new Date();
   const dueAt =

@@ -3,16 +3,16 @@ import { getDb } from "@/lib/db";
 import { scope, type Values } from "@/lib/records";
 import { balance, deliveryItems } from "@/lib/commerce";
 import { divisions } from "@/lib/operations";
-import { billable, orderPayments } from "@/lib/invoicing";
+import { billable } from "@/lib/invoicing";
 import { catalogPrices } from "@/lib/catalog";
 import type { WorkRecord } from "@/lib/generated/prisma/client";
 import { Card, Table, Field, date } from "./shared";
-import { Form, Print, PaymentAmount } from "./controls";
+import { Form, PaymentAmount } from "./controls";
 import { ItemGrid } from "./items";
 import { displayStage, modules, recordPath } from "@/lib/modules";
 import Link from "next/link";
-import { Brand, Letterhead } from "../brand";
-import { QuotePreview } from "./quote-preview";
+import { Brand } from "../brand";
+import { DocumentPreview, printable } from "./document-preview";
 import { money } from "@/lib/pricing";
 
 export async function DeliveryPlan({ row }: { row: WorkRecord }) {
@@ -240,50 +240,6 @@ export async function ExtraFields({
   return null;
 }
 
-async function OrderPreviewTotals({ row }: { row: WorkRecord }) {
-  const fields = row.fields as Values;
-  const [payment] = await orderPayments(getDb(), row.organizationId, [row]);
-  const otherPayments = payment.received.minus(payment.advance);
-  return (
-    <dl className="order-preview-totals" aria-label="Payment summary">
-      {Number(fields.tax) > 0 && (
-        <div className="between">
-          <dt>Tax included</dt>
-          <dd>{money(fields.tax)}</dd>
-        </div>
-      )}
-      <div className="between">
-        <dt>Order total</dt>
-        <dd>{money(row.amount)}</dd>
-      </div>
-      {payment.due !== null && (
-        <>
-          {Number(fields.advanceDue) > 0 && (
-            <div className="between">
-              <dt>Required advance</dt>
-              <dd>{money(fields.advanceDue)}</dd>
-            </div>
-          )}
-          <div className="between">
-            <dt>Advance paid</dt>
-            <dd>{money(payment.advance)}</dd>
-          </div>
-          {!otherPayments.isZero() && (
-            <div className="between">
-              <dt>Other payments</dt>
-              <dd>{money(otherPayments)}</dd>
-            </div>
-          )}
-          <div className="between balance-due">
-            <dt>Balance due</dt>
-            <dd>{money(payment.due)}</dd>
-          </div>
-        </>
-      )}
-    </dl>
-  );
-}
-
 export async function Document({
   member,
   row,
@@ -299,24 +255,17 @@ export async function Document({
     where: { organizationId: member.organizationId, documentId: row.id },
     orderBy: { position: "asc" },
   });
-  if (preview && row.kind === "quotes")
-    return <QuotePreview row={row} lines={lines} organization={member.organization} />;
-  const orderPreview = preview && row.kind === "orders";
-  const showDocument = lines.length > 0 || orderPreview;
-  const dateLabel = orderPreview
-    ? "Quote valid through"
-    : row.kind === "quotes"
-      ? "Valid through"
-      : "Due";
+  if (preview) return <DocumentPreview row={row} lines={lines} organization={member.organization} />;
+  const dateLabel = row.kind === "quotes" ? "Valid through" : "Due";
   const values = row.kind === "invoices" && row.status === "issued" ? await balance(db, row) : null;
   const receipt = row.kind === "payments" && ["posted", "reconciled", "reversed"].includes(row.status);
   const credit = row.kind === "credit-notes" && row.status === "issued";
-  const content = (
+  return (
     <>
       {(receipt || credit) && (
         <Card title={credit ? "Credit note" : "Payment receipt"}>
           <div className="between">
-            {!preview && <Brand />}
+            <Brand />
             <strong>
               {row.number} · {row.status.toUpperCase()}
             </strong>
@@ -329,13 +278,12 @@ export async function Document({
           </p>
           <strong>LKR {row.amount?.toFixed(2)}</strong>
           <p>{credit ? fields.justification : fields.method + " · " + fields.code}</p>
-          {!preview && <Link href={recordPath(row.kind, row.id) + "/preview"}>Print preview</Link>}
         </Card>
       )}
-      {showDocument && (
+      {lines.length > 0 && (
         <Card>
           <div className="between">
-            {!preview && <Brand />}
+            <Brand />
             <strong>
               {row.number} · {displayStage(row.kind, row.status).replaceAll("_", " ").toUpperCase()} · v
               {row.version}
@@ -362,26 +310,20 @@ export async function Document({
               ])}
             />
           )}
-          {orderPreview ? (
-            <OrderPreviewTotals row={row} />
-          ) : (
-            <>
-              <div className="between">
-                <span>{fields.tax && <>Tax · LKR {fields.tax}</>}</span>
-                <strong>Total · LKR {row.amount?.toFixed(2)}</strong>
-              </div>
-              {fields.advanceDue && <p>Required advance · LKR {fields.advanceDue}</p>}
-            </>
-          )}
+          <div className="between">
+            <span>{fields.tax && <>Tax · LKR {fields.tax}</>}</span>
+            <strong>Total · LKR {row.amount?.toFixed(2)}</strong>
+          </div>
+          {fields.advanceDue && <p>Required advance · LKR {fields.advanceDue}</p>}
           {fields.due && (
             <p>
               {dateLabel} · {fields.due}
             </p>
           )}
           <p>{fields.terms}</p>
-          {!preview && <Link href={recordPath(row.kind, row.id) + "/preview"}>Print preview</Link>}
         </Card>
       )}
+      {printable(row) && <Link href={recordPath(row.kind, row.id) + "/preview"}>Print preview</Link>}
       {values && (
         <Card title="Settlement">
           <div className="stats">
@@ -395,19 +337,6 @@ export async function Document({
         </Card>
       )}
     </>
-  );
-  if (!preview) return content;
-  return (
-    <div className="document-preview stack">
-      <div className="no-print between">
-        <Link href={recordPath(row.kind, row.id)}>Back to record</Link>
-        <Print />
-      </div>
-      <article>
-        {(receipt || credit || showDocument) && <Letterhead />}
-        {content}
-      </article>
-    </div>
   );
 }
 export function ProjectTasks({ row }: { row: WorkRecord }) {

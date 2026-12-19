@@ -7,7 +7,7 @@ import { StatusRing } from "./charts";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Temporal } from "@js-temporal/polyfill";
-import { metrics } from "@/lib/metrics";
+import { directSaleCounts, metrics } from "@/lib/metrics";
 import { DashboardFilters, dashboardFilters, personalFilters } from "./dashboard-filters";
 import { scheduledSection } from "@/lib/followups";
 import { getDb } from "@/lib/db";
@@ -20,6 +20,7 @@ import { InputError } from "@/lib/admin";
 import { Card, Table, Heading, Badge, Pager, skip, pageSize, date, type Params } from "./shared";
 import { RecordLink } from "./records";
 import { Print } from "./controls";
+import { PrintSheet } from "./print-sheet";
 import {
   ContactRound,
   CircleDollarSign,
@@ -190,6 +191,9 @@ export async function Analytics({
     );
   }
   const { title, rows, columns } = result;
+  const heading = base === "collections" ? "Collections" : title;
+  const start = type === "receivable-aging" ? params.issuedFrom : params.start;
+  const end = params.end || Temporal.Now.plainDateISO(member.organization.timezone).toString();
   const data = rows.slice(skip(params), skip(params) + pageSize(params));
   const buckets = new Map<string, number>();
   for (const r of rows) {
@@ -198,7 +202,7 @@ export async function Analytics({
   }
   return (
     <>
-      <Heading title={base === "collections" ? "Collections" : title}>
+      <Heading title={heading}>
         <Print />
         {allowed(member, type, "export") &&
           ["csv", "xlsx"].map((format) => (
@@ -211,88 +215,96 @@ export async function Analytics({
             </a>
           ))}
       </Heading>
-      <Card>
-        <form className="row no-print" key={JSON.stringify(params)}>
-          {type === "receivable-aging" && (
+      <PrintSheet
+        report
+        title={heading}
+        reference={<>
+          <strong>{start ? start + " – " + end : "Through " + end}</strong>
+          <p>{params.mine ? member.displayName : member.organization.legalName}</p>
+          {rows.length > data.length && <p>Page {skip(params) / pageSize(params) + 1} of {Math.ceil(rows.length / pageSize(params))}</p>}
+        </>}
+      >
+        <Card>
+          <form className="row no-print" key={JSON.stringify(params)}>
+            {type === "receivable-aging" && (
+              <label>
+                Invoices issued from
+                <input type="date" name="issuedFrom" defaultValue={params.issuedFrom} />
+              </label>
+            )}
+            {type !== "receivable-aging" && (
+              <label>
+                Start
+                <input type="date" name="start" defaultValue={params.start} />
+              </label>
+            )}
             <label>
-              Invoices issued from
-              <input type="date" name="issuedFrom" defaultValue={params.issuedFrom} />
+              Through
+              <input
+                type="date"
+                name="end"
+                defaultValue={end}
+              />
             </label>
+            <label className="check">
+              <input type="checkbox" name="mine" defaultChecked={!!params.mine} />
+              My records
+            </label>
+            <button className="primary">Run report</button>
+            {type === "receivable-aging" && (
+              <Link href={base === "collections" ? "/collections" : "/reports/receivable-aging"}>
+                Clear
+              </Link>
+            )}
+          </form>
+          {"summary" in result && result.summary && (
+            <>
+              <InvoiceSplit {...result.summary} />
+              <Breakdown
+                title="Outstanding by days past due"
+                items={["Current", "1–30", "31–60", "61–90", "90+"].map((bucket, i) => [
+                  bucket,
+                  sumColumn(
+                    rows.filter((row) => row.cells[7] === bucket),
+                    5,
+                  ),
+                  ["#0d9488", "#4786df", "#e99a24", "#e07532", "#db6372"][i],
+                ])}
+              />
+            </>
           )}
+          <p>
+            {member.organization.timezone} · {rows.length} rows{" "}
+            {type === "receivable-aging" && " · Outstanding LKR " + sumColumn(rows, 5)}
+          </p>
           {type !== "receivable-aging" && (
-            <label>
-              Start
-              <input type="date" name="start" defaultValue={params.start} />
-            </label>
+            <div className="bars">
+              {[...buckets].map(([key, n]) => (
+                <div key={key}>
+                  <Badge status={key} />
+                  <meter value={n} max={rows.length} aria-label={key} />
+                  <strong>{n}</strong>
+                </div>
+              ))}
+            </div>
           )}
-          <label>
-            Through
-            <input
-              type="date"
-              name="end"
-              defaultValue={
-                params.end || Temporal.Now.plainDateISO(member.organization.timezone).toString()
-              }
-            />
-          </label>
-          <label className="check">
-            <input type="checkbox" name="mine" defaultChecked={!!params.mine} />
-            My records
-          </label>
-          <button className="primary">Run report</button>
-          {type === "receivable-aging" && (
-            <Link href={base === "collections" ? "/collections" : "/reports/receivable-aging"}>
-              Clear
-            </Link>
-          )}
-        </form>
-        {"summary" in result && result.summary && (
-          <>
-            <InvoiceSplit {...result.summary} />
-            <Breakdown
-              title="Outstanding by days past due"
-              items={["Current", "1–30", "31–60", "61–90", "90+"].map((bucket, i) => [
-                bucket,
-                sumColumn(
-                  rows.filter((row) => row.cells[7] === bucket),
-                  5,
+          <Table
+            columns={columns}
+            rows={data.map((r) =>
+              r.cells.map((v, i) =>
+                i === 0 && r.href ? (
+                  <Link href={r.href} key={r.href}>
+                    {v}
+                  </Link>
+                ) : (
+                  v
                 ),
-                ["#0d9488", "#4786df", "#e99a24", "#e07532", "#db6372"][i],
-              ])}
-            />
-          </>
-        )}
-        <p>
-          {member.organization.timezone} · {rows.length} rows{" "}
-          {type === "receivable-aging" && " · Outstanding LKR " + sumColumn(rows, 5)}
-        </p>
-        {type !== "receivable-aging" && (
-          <div className="bars">
-            {[...buckets].map(([key, n]) => (
-              <div key={key}>
-                <Badge status={key} />
-                <meter value={n} max={rows.length} aria-label={key} />
-                <strong>{n}</strong>
-              </div>
-            ))}
-          </div>
-        )}
-        <Table
-          columns={columns}
-          rows={data.map((r) =>
-            r.cells.map((v, i) =>
-              i === 0 && r.href ? (
-                <Link href={r.href} key={r.href}>
-                  {v}
-                </Link>
-              ) : (
-                v
               ),
-            ),
-          )}
-        />
-        <Pager params={params} total={rows.length} />
-      </Card>
+            )}
+          />
+          <div className="no-print"><Pager params={params} total={rows.length} /></div>
+        </Card>
+      </PrintSheet>
     </>
   );
 }
@@ -304,9 +316,12 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
   const personal = isSalesperson(member) ? personalFilters(member, params) : undefined;
   const ownerId = personal ? member.id : undefined;
   const taskCategory = personal?.section ? scheduledSection(personal.section) : {};
-  const cards = await metrics(member, filters.period, filters.range, "dashboard");
+  const [cards, directSales] = await Promise.all([
+    metrics(member, filters.period, filters.range, "dashboard"),
+    personal ? directSaleCounts(member, filters.range.window, ownerId) : null,
+  ]);
   const statuses = await Promise.all(
-    (personal?.charts.map((c) => c.kind) ?? ["quotes", "orders"])
+    (personal ? [...personal.charts.map((c) => c.kind), "leads"] : ["quotes", "orders"])
       .filter((kind) => can(member, kind + ".view"))
       .map(async (kind) => ({
         kind,
@@ -317,7 +332,8 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
             ownerId,
             createdAt: filters.range.window,
             status: personal?.charts.find((c) => c.kind === kind)?.selected ??
-              (kind === "prospects" ? { not: "converted" } : undefined),
+              (kind === "prospects" ? { not: "converted" } :
+                kind === "leads" ? { in: filters.statuses } : undefined),
           },
           _count: true,
           orderBy: { status: "asc" },
@@ -330,11 +346,23 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
   if (personal) {
     for (const { kind, groups } of statuses) {
       if (kind === "orders") continue;
-      const status = personal.charts.find((c) => c.kind === kind)?.selected;
+      const status = kind === "leads"
+        ? filters.stage
+        : personal.charts.find((c) => c.kind === kind)?.selected;
+      const directStatus = kind === "prospects" && (!status || status === "converted")
+        ? "converted"
+        : kind === "leads" && filters.statuses.includes("won") ? "won" : undefined;
+      if (directStatus && directSales?.total) {
+        const match = groups.find(g => g.status === directStatus);
+        if (match) match._count += directSales.total;
+        else groups.push({ status: directStatus, _count: directSales.total });
+      }
       cards.push({
-        name: kind === "quotes" ? "Quotations" : "Prospects",
+        name: kind === "quotes" ? "Quotations" : modules[kind].label,
         value: String(groups.reduce((sum, g) => sum + g._count, 0)),
-        explanation: status
+        explanation: directStatus && directSales?.total
+          ? `Includes ${directSales.total} direct ${directSales.total === 1 ? "sale" : "sales"}`
+          : status
           ? "Created in period · " + displayStage(kind,status).replaceAll("_", " ")
           : "Created in selected period",
         href:

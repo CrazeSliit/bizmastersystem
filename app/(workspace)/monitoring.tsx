@@ -1,6 +1,6 @@
 import { dashboardTasks, TaskPanel } from "./dashboard-tasks";
 import { DirectBusinessCard, directCounts, directHref } from "./direct-card";
-import { periodReceivables, totalSales } from "@/lib/metrics";
+import { directSaleCounts, periodReceivables, totalSales } from "@/lib/metrics";
 import { cashSeries, StatusRing, Trend } from "./charts";
 import { SellerFilter } from "./seller-filter";
 import Link from "next/link";
@@ -133,6 +133,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
     ownedCounts,
     quoteCounts,
     direct,
+    directSales,
     quotes,
     series,
     salesTotal,
@@ -163,6 +164,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
       _sum: { amount: true },
     }),
     directCounts(member, { ownerId, createdAt: window }),
+    directSaleCounts(member, window, ownerId),
     db.workRecord.findMany({
       where: quoteWhere,
       select: {
@@ -228,8 +230,11 @@ export async function AdminDashboard({ member, params }: { member: Member; param
       kind: "quotes",
     })),
   ];
-  const count = (kind: string, id?: string) =>
-    counts.reduce((n, g) => (g.kind === kind && (!id || id === g.ownerId) ? n + g._count : n), 0);
+  const count = (kind: string, id?: string) => {
+    const sales = id ? directSales.bySeller.get(id) ?? 0 : directSales.total;
+    const extra = kind === "prospects" || kind === "leads" ? sales : 0;
+    return counts.reduce((n, g) => (g.kind === kind && (!id || id === g.ownerId) ? n + g._count : n), extra);
+  };
   const orderTotals = selected
     .map((p) => ({
       ...p,
@@ -249,7 +254,8 @@ export async function AdminDashboard({ member, params }: { member: Member; param
     );
   };
   const cards = [
-    { label: "New prospects", value: count("prospects"), icon: ClipboardList },
+    { label: "New prospects", value: count("prospects"), icon: ClipboardList,
+      note: directSales.total ? "Includes direct sales" : undefined },
     { label: "Total sales", value: salesTotal, icon: CircleDollarSign, note: "Including tax" },
     {
       label: "Net collections",
@@ -301,7 +307,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
       </div>
       <div className="grid2">
         <Card title="Sales activity">
-          <small>Records created during the selected period</small>
+          <small>Each direct sale booked in this period counts as one prospect and one won lead.</small>
           <Bars
             rows={[...stages, "followups", "activities"].map((kind) => ({
               label: modules[kind].label,
@@ -421,7 +427,8 @@ export async function AdminDashboard({ member, params }: { member: Member; param
           <Bars
             rows={filters.statuses.map((status) => ({
               label: status[0].toUpperCase() + status.slice(1),
-              value: leads.find((g) => g.status === status)?._count ?? 0,
+              value: (leads.find((g) => g.status === status)?._count ?? 0)
+                + (status === "won" ? directSales.total : 0),
             }))}
           />
           <Link href="/sales/pipeline">View sales stages</Link>
