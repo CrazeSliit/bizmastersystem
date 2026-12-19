@@ -6,6 +6,7 @@ import { scope, localTime, type Values } from "./records";
 import { Amount } from "./pricing";
 import { check } from "./admin";
 import { recordPath } from "./modules";
+import { resolveSalesTeam, teamRecordFilter } from "./sales-team";
 
 export const reports: Record<string, [string, string, string[]]> = {
   "sales-summary": ["Sales summary", "orders", ["Net", "Tax", "Gross"]],
@@ -59,6 +60,9 @@ export async function report(
 ) {
   check(allowed(member, type, access), "Access denied.");
   const [title, kind, extra] = reports[type];
+  const team = params.owner && ["sales-summary", "payment-collections", "receivable-aging"].includes(type)
+    ? await resolveSalesTeam(member, params.owner) : null;
+  if (params.owner) check(team && !params.mine, "Choose a valid salesperson.");
   const db = getDb();
   const organizationId = member.organizationId;
   const zone = member.organization.timezone;
@@ -101,6 +105,7 @@ export async function report(
         organizationId,
         effectiveAt: window,
         payment: { ...permitted, ownerId: params.mine ? member.id : undefined },
+        invoice: team ? teamRecordFilter("invoices", team.ownerId) : undefined,
       },
       include: { payment: { include: { owner: { select: { displayName: true } } } } },
       take: limit + 1,
@@ -124,7 +129,7 @@ export async function report(
         ],
       });
     }
-    return { title, columns, rows };
+    return { title, columns, rows, sellerLabel: team?.label };
   }
   const dates = ["orders", "payments", "invoices", "activities"].includes(kind)
     ? "effectiveAt"
@@ -133,7 +138,7 @@ export async function report(
     where: {
       ...permitted,
       [dates]: window,
-      ownerId: params.mine ? member.id : undefined,
+      ...(team ? teamRecordFilter(kind, team.ownerId) : { ownerId: params.mine ? member.id : undefined }),
     },
     include: {
       owner: { select: { displayName: true } },
@@ -282,7 +287,7 @@ export async function report(
         break;
     }
   }
-  return { title, columns, rows, summary: aging ? {
+  return { title, columns, rows, sellerLabel: team?.label, summary: aging ? {
     billed: billed.toFixed(2), received: received.toFixed(2), credits: applied.toFixed(2),
   } : undefined };
 }

@@ -37,6 +37,7 @@ import {
 } from "./shared";
 import { Bars, canMonitor, dashboardTeam } from "./monitoring";
 import { SalesTeam, teamDashboardHref } from "./sales-team";
+import { finance as financeKinds } from "@/lib/sales-team";
 import { SellerFilter } from "./seller-filter";
 import { Amount, money } from "@/lib/pricing";
 import { businessQuery, dashboardFilters, personalFilters } from "./dashboard-filters";
@@ -125,6 +126,8 @@ export async function BusinessPerformance({
   const retained = admin && (params.period || seller) ? "?" + periodQuery : "";
   const db = getDb();
   const sellerLink = (id: string) => teamDashboardHref(filters, id, params);
+  const teamHref = (href: string) =>
+    team ? href + (href.includes("?") ? "&" : "?") + "owner=" + teamId : href;
 
   const statusFilters = personalFilters(member, params).charts.filter(
     (c) => c.kind !== "prospects",
@@ -307,13 +310,7 @@ export async function BusinessPerformance({
     value: amount.toNumber(),
     text: money(amount),
   }));
-  const finance = [
-    "invoices",
-    "payments",
-    "credit-notes",
-    "commissions",
-    "payouts",
-  ].filter((kind) => can(member, kind + ".view"));
+  const finance = financeKinds.filter((kind) => can(member, kind + ".view"));
   return (
     <>
       <Heading title="Business Performance">
@@ -498,7 +495,7 @@ export async function BusinessPerformance({
             )}
             <div className="stats dashboard-stats">
               {cards.map((card) => (
-                <Link className="panel metric" key={card.name} href={card.href === recordPath("leads") ? activityPath("leads") : card.href}>
+                <Link className="panel metric" key={card.name} href={teamHref(card.href)}>
                   <span>{card.name}</span>
                   <strong>{card.value}</strong>
                   <small>{card.explanation}</small>
@@ -510,7 +507,7 @@ export async function BusinessPerformance({
               <Card title="Subscriptions">
                 <div className="between">
                   <small>Recurring items sold in the selected period. Values include tax and discounts.</small>
-                  {can(member, "contracts.view") && <Link href={activityPath("contracts")}>View all contracts</Link>}
+                  {can(member, "contracts.view") && <Link href={teamHref(recordPath("contracts"))}>View all contracts</Link>}
                 </div>
                 {cycles.length ? (
                   <Table
@@ -535,7 +532,7 @@ export async function BusinessPerformance({
               <Card title="Renewals">
                 <div className="between">
                   <small>Current status and contract value for renewals due in the selected period.</small>
-                  <Link href={activityPath("renewals")}>View all renewals</Link>
+                  <Link href={teamHref(recordPath("renewals"))}>View all renewals</Link>
                 </div>
                 {renewals.length ? (
                   <Table
@@ -563,10 +560,10 @@ export async function BusinessPerformance({
               {finance.length > 0 && (
                 <div className="row">
                   {can(member, "reports.view") && can(member, "invoices.view") && (
-                    <Link href="/collections">Collections</Link>
+                    <Link href={teamHref("/collections")}>Collections</Link>
                   )}
                   {finance.map((kind) => (
-                    <Link key={kind} href={recordPath(kind)}>
+                    <Link key={kind} href={teamHref(recordPath(kind))}>
                       {modules[kind].label}
                     </Link>
                   ))}

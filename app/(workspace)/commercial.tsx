@@ -112,7 +112,9 @@ export async function ExtraFields({
   kind,
   row,
   sourceId,
+  direct,
 }: {
+  direct?: boolean;
   member: Member;
   kind: string;
   row?: WorkRecord;
@@ -184,6 +186,7 @@ export async function ExtraFields({
         : [];
     return (
       <ItemGrid
+        direct={direct}
         packages={packages.map((p) => ({ id: p.id, label: p.title, price: p.amount!.toFixed(2) }))}
         packageId={(row?.fields as Values | undefined)?.packageId}
         products={products.map((p) => ({

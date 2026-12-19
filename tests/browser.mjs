@@ -424,7 +424,21 @@ try {
   await page.goto(origin + "/orders/" + settledOrder.id + "/preview");
   await checkStationery();
   await page.getByRole("article", {name:"Bill"}).waitFor();
-  if (process.env.VISUAL_CHECK) await page.pdf({format:"A4",path:".next/bill.pdf"});
+  // A development overlay can insert an empty element before the body.
+  const overlay = await page.evaluateHandle(() => {
+    const node = document.createElement("div");
+    document.documentElement.prepend(node);
+    return node;
+  });
+  const billPdf = await page.pdf({
+    format: "Letter",
+    preferCSSPageSize: true,
+    displayHeaderFooter: true,
+    margin: { top: "12mm", bottom: "12mm" },
+    path: process.env.VISUAL_CHECK ? ".next/bill.pdf" : undefined,
+  });
+  await overlay.evaluate(node => node.remove());
+  assert.equal(billPdf.toString("latin1").match(/\/Type \/Page\b/g)?.length, 1);
   assert.equal(await previewAmount("Order total"), "LKR 1,200.00");
   assert.equal(await previewAmount("Advance paid"), "LKR 400.00");
   assert.equal(await previewAmount("Other payments"), "LKR 800.00");
@@ -1060,6 +1074,21 @@ try {
         } else await sellerDetails.getByText("Total leads 1",{exact:true}).waitFor();
       }
     }
+    const ownerLabel = "Salesperson · " + secondSeller.displayName;
+    for (const [name, record] of [["Invoices","INV-SECOND"], ["Payments","PAY-SECOND"]]) {
+      const url = await performance.getByRole("link",{name,exact:true}).getAttribute("href");
+      await sellerDetails.goto(origin + url);
+      await sellerDetails.getByText(ownerLabel,{exact:true}).waitFor();
+      await sellerDetails.getByRole("link",{name:new RegExp(record)}).first().waitFor();
+      assert.equal(await sellerDetails.getByText(/INV-ADMIN|PAY-ADMIN|INV-PRIOR/).count(), 0);
+    }
+    const paymentsReport = await performance.getByRole("link",{name:/^Net collections/}).getAttribute("href");
+    await sellerDetails.goto(origin + paymentsReport);
+    await sellerDetails.getByText(ownerLabel,{exact:true}).waitFor();
+    assert.deepEqual(await sellerDetails.locator("tbody td:first-child").allTextContents(), ["PAY-SECOND"]);
+    await sellerDetails.getByRole("button",{name:"Run report"}).click();
+    await sellerDetails.waitForURL(url=>url.searchParams.get("owner")===secondSeller.id);
+    assert.equal(await sellerDetails.locator("tbody tr").count(), 1);
     await sellerDetails.goto(origin + "/dashboard/business-performance?seller="+otherAdmin.id);
     await sellerDetails.getByRole("heading",{name:"Page unavailable"}).waitFor();
   } finally {
@@ -1768,8 +1797,21 @@ try {
     } else await customer.fill(name);
     await proposal.getByLabel("Proposal title").fill("Service for "+name);
     await proposal.locator('[name="product"]').selectOption(service.id);
+    const price = proposal.getByLabel("Custom price (LKR)", {exact:true});
+    assert.equal(await price.inputValue(), "1200");
+    await price.fill("875.25");
+    await proposal.getByRole("button",{name:/Restore price/}).click();
+    assert.equal(await price.inputValue(), "1200");
+    await price.fill("925.25");
+    await proposal.locator('[name="quantity"]').fill("2");
+    assert.equal(await proposal.locator(".line strong").textContent(), "1850.50");
     await proposal.getByRole("button",{name:"Save proposal"}).click();
     await page.waitForURL(url => /^\/quotes\/[a-f0-9-]+$/.test(url.pathname));
+    const savedProposal = await db.workRecord.findUniqueOrThrow({
+      where:{id:new URL(page.url()).pathname.split("/").pop()},include:{lines:true},
+    });
+    assert.equal(savedProposal.lines[0].price.toString(), "925.25");
+    assert.equal(savedProposal.amount.toFixed(2), "1850.50");
     const buyer = await db.workRecord.findFirstOrThrow({where:{kind:"customers",title:name,ownerId:testUser.id}});
     assert.equal(buyer.fields.type, type);
     assert.equal(buyer.fields.notes, undefined);

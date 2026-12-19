@@ -24,6 +24,7 @@ import { isOrgAdmin, isSalesperson } from "@/lib/permissions";
 import { UserSearch, Phone, CreditCard, Mail, MessageCircle } from "lucide-react";
 import { FollowupCategories } from "./followup-categories";
 import { canMonitor, dashboardTeam } from "./monitoring";
+import { finance as financeKinds, teamRecordFilter } from "@/lib/sales-team";
 import { leadStages } from "./dashboard-filters";
 import { ProspectPie, prospectSourceFilters } from "./prospect-sources";
 import {
@@ -352,7 +353,7 @@ async function Editor({ member, kind, params, row, copy, direct = false }: {
               <Field name="reason" label="Reason to keep a possible duplicate" />
             )}
           </div>
-          <ExtraFields member={member} kind={kind} row={row ?? copy} sourceId={sourceId} />
+          <ExtraFields member={member} kind={kind} row={row ?? copy} sourceId={sourceId} direct={direct && !row && !copy} />
           {["prospects", "leads"].includes(kind) && can(member, "followups.create") && <FollowFields />}
           <p>Times use {member.organization.timezone}.</p>
           {!row && !direct && (
@@ -964,9 +965,9 @@ async function List({ member, kind, params: query, mode, seller }: View & {
   // Quotes can be assigned to someone other than their creator. Keep the
   // dashboard's owner scope separate from the existing Created by filter.
   const team = params.owner && !seller && canMonitor(member) &&
-    ["prospects", "leads", "quotes", "orders", "renewals", "contracts"].includes(kind)
+    ["prospects", "leads", "quotes", "orders", "renewals", "contracts", ...financeKinds].includes(kind)
     ? await dashboardTeam(member, params.owner) : null;
-  if (team) base.ownerId = team.ownerId;
+  if (team) Object.assign(base, teamRecordFilter(kind, team.ownerId));
   if (followups) base.ownerId = followups.ownerId;
   const sectionQuery = followups ? "?" + new URLSearchParams({
     section: followups.current.key,
@@ -1129,10 +1130,11 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           </Link>
         )}
       </Heading>
-      <CollectionProgress member={member} kind={kind} />
+      <CollectionProgress member={member} kind={kind} owners={team?.ownerId} />
       {team && (
         <div className="row">
           <strong>Salesperson · {team.label}</strong>
+          {kind === "payouts" && <small>Showing whole batches that include the selected salespeople.</small>}
           <Link href="?">Clear salesperson filter</Link>
         </div>
       )}

@@ -298,6 +298,8 @@
   margin: 0;
 }
 @media print {
+  /* Start the named page at the root so a portal before body can't create a blank sheet. */
+  html:has(.sheet, .report),
   body:has(.sheet, .report) {
     page: bizmaster;
     background: white;

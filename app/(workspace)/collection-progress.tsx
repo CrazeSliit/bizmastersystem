@@ -22,14 +22,18 @@ export async function CollectionProgress({
   member,
   kind,
   employee,
+  owners,
 }: {
   member: Member;
   kind: string;
   employee?: string;
+  owners?: string | { in: string[] };
 }) {
   if (!Object.hasOwn(explanations, kind)) return null;
   const db = getDb();
-  const rows = await sellerCollections(db, member, employee);
+  const seller = typeof owners === "string" ? owners : employee;
+  const team = typeof owners === "object" ? new Set(owners.in) : undefined;
+  const rows = (await sellerCollections(db, member, seller)).filter(row => !team || team.has(row.id));
   if (!rows.length) return null;
   const commission = kind === "commissions" && orgAccess(member, "commissions.view");
   const payout = kind === "payouts" && orgAccess(member, "commissions.view");
@@ -65,7 +69,7 @@ export async function CollectionProgress({
         ])}
       />
       <div className="row">
-        <Link href="/payments">View receipts</Link>
+        <Link href={owners ? "/payments?owner=" + (seller ?? "all") : "/payments"}>View receipts</Link>
         {commission && orgAccess(member, "settings.view") && (
           <Link href="/admin/policies">Commission policies</Link>
         )}

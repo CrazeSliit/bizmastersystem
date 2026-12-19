@@ -11,12 +11,14 @@ type Item = {
   price: string;
 };
 export function ItemGrid({
+  direct,
   products,
   initial,
   kind,
   packages,
   packageId,
 }: {
+  direct?: boolean;
   products: { id: string; label: string; price: string; tax: string }[];
   initial: Item[];
   kind: string;
@@ -33,8 +35,9 @@ export function ItemGrid({
   function change(id: string, patch: Partial<Item>) {
     set((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   }
-  const lines = items.map((row) => {
-    const product = products.find((p) => p.id === row.product);
+  const selectedProducts = items.map((row) => products.find((p) => p.id === row.product));
+  const lines = items.map((row, i) => {
+    const product = selectedProducts[i];
     try {
       return calculate([
         {
@@ -53,7 +56,9 @@ export function ItemGrid({
     <section className="stack">
       <h2>Items</h2>
       {kind === "quotes" && !selected && (
-        <small>Adjust the unit price for this quote. The catalog price stays the same.</small>
+        <small>{direct
+          ? "Choose a product, then enter a custom unit price for this proposal only."
+          : "Adjust the unit price for this quote. The catalog price stays the same."}</small>
       )}
       {(packages.length > 0 || selected) && (
         <label>
@@ -72,7 +77,9 @@ export function ItemGrid({
         <p>The quote will use the published quantities, prices and discounts for this package.</p>
       ) : (
         <>
-          {items.map((r, i) => (
+          {items.map((r, i) => {
+            const product = selectedProducts[i];
+            return (
             <div className="line" key={r.id}>
               <label>
                 Product
@@ -97,10 +104,12 @@ export function ItemGrid({
                 </select>
               </label>
               {customPrice && (
-                <label>
-                  {priceList ? "Price" : "Unit price (LKR)"}
+                <label className={direct ? "proposal-price" : undefined}>
+                  {priceList ? "Price" : direct ? "Custom price (LKR)" : "Unit price (LKR)"}
                   <input
                     required
+                    disabled={direct && !r.product}
+                    onFocus={direct ? (e) => e.currentTarget.select() : undefined}
                     type="number"
                     name="unitPrice"
                     min="0"
@@ -164,8 +173,19 @@ export function ItemGrid({
               >
                 <Trash2 />
               </button>
+              {direct && product && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={r.price !== "" && new Amount(product.price).eq(r.price)}
+                  onClick={() => change(r.id, { price: product.price })}
+                >
+                  Restore price · LKR {product.price}
+                </button>
+              )}
             </div>
-          ))}
+            );
+          })}
           <div className="between">
             <button
               type="button"

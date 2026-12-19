@@ -177,7 +177,7 @@ export async function Analytics({
   if (!Object.hasOwn(reports, type)) notFound();
   if (!allowed(member, type)) redirect("/403");
   const args = new URLSearchParams();
-  for (const field of ["start", "issuedFrom", "end", "mine"])
+  for (const field of ["start", "issuedFrom", "end", "mine", "owner"])
     if (params[field]) args.set(field, params[field]!);
   let result;
   try {
@@ -192,6 +192,7 @@ export async function Analytics({
     );
   }
   const { title, rows, columns } = result;
+  const sellerLabel = "sellerLabel" in result ? result.sellerLabel : undefined;
   const heading = base === "collections" ? "Collections" : title;
   const start = type === "receivable-aging" ? params.issuedFrom : params.start;
   const end = params.end || Temporal.Now.plainDateISO(member.organization.timezone).toString();
@@ -221,7 +222,7 @@ export async function Analytics({
         title={heading}
         reference={<>
           <strong>{start ? start + " – " + end : "Through " + end}</strong>
-          <p>{params.mine ? member.displayName : member.organization.legalName}</p>
+          <p>{sellerLabel ?? (params.mine ? member.displayName : member.organization.legalName)}</p>
           {rows.length > data.length && <p>Page {skip(params) / pageSize(params) + 1} of {Math.ceil(rows.length / pageSize(params))}</p>}
         </>}
       >
@@ -243,10 +244,20 @@ export async function Analytics({
               Through
               <input type="date" name="end" defaultValue={end} />
             </label>
-            <label className="check">
-              <input type="checkbox" name="mine" defaultChecked={!!params.mine} />
-              My records
-            </label>
+            {sellerLabel ? (
+              <>
+                <input type="hidden" name="owner" value={params.owner} />
+                <strong>Salesperson · {sellerLabel}</strong>
+                <Link href={"?" + new URLSearchParams([...args].filter(([key]) => key !== "owner"))}>
+                  Clear salesperson filter
+                </Link>
+              </>
+            ) : (
+              <label className="check">
+                <input type="checkbox" name="mine" defaultChecked={!!params.mine} />
+                My records
+              </label>
+            )}
             <button className="primary">Run report</button>
             {type === "receivable-aging" && (
               <Link href={base === "collections" ? "/collections" : "/reports/receivable-aging"}>

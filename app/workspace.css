@@ -1035,6 +1035,10 @@ details[open] > summary {
   flex: 2;
   min-width: 180px;
 }
+.line > .proposal-price {
+  min-width: 152px;
+  font-weight: 600;
+}
 .workspace.dark input,
 .workspace.dark select,
 .workspace.dark textarea {
