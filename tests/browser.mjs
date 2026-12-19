@@ -440,7 +440,7 @@ try {
     data: { ...priorSale, kind: "orders", status: "confirmed", title: "Prior sale",
       number: "SO-PRIOR", amount: "125000", effectiveAt: new Date("2024-02-28T10:00:00Z") },
   });
-  await db.workRecord.create({
+  const priorInvoice = await db.workRecord.create({
     data: { ...priorSale, kind: "invoices", status: "issued", title: "Older sale invoiced today",
       sourceId: oldOrder.id, number: "INV-PRIOR", amount: "125000", effectiveAt: new Date() },
   });
@@ -478,7 +478,7 @@ try {
   try {
     const list = await recentQuotes.getByRole("link", { name: /View all matching/ }).getAttribute("href");
     await quotesPage.goto(origin + list);
-    const authors = await quotesPage.locator("main tbody td:nth-child(4)").allTextContents();
+    const authors = await quotesPage.locator('main tbody td[data-label="Created by"]').allTextContents();
     assert(authors.length > 0 && authors.every(name => name === "sales-one"));
     await quotesPage.getByRole("link", { name: "Preview" }).first().click();
     await quotesPage.getByRole("article", { name: "Quotation" }).waitFor();
@@ -1049,6 +1049,15 @@ try {
   assert.equal(await page.locator("tbody:visible tr").filter({hasText:"FOL-SECOND"}).count(), 0);
   await page.setViewportSize({width:1400,height:920});
   console.log("Admin Business Performance totals, salesperson filters and mobile layout passed");
+  const issuedCredit = await db.workRecord.create({
+    data: { ...priorSale, kind:"credit-notes", status:"issued", number:"CR-PRINT", title:"Adjustment",
+      amount:"20", sourceId:priorInvoice.id, effectiveAt:new Date(),
+      fields:{invoiceNumber:priorInvoice.number, justification:"Service adjustment"} },
+  });
+  await page.goto(origin + "/credit-notes/" + issuedCredit.id + "/preview");
+  await checkStationery();
+  await page.getByText("Service adjustment",{exact:true}).waitFor();
+  assert.equal(await previewAmount("Total"), "LKR 20.00");
   // Use the existing authenticated test user with only the Salesperson grant.
   await db.userRoleAssignment.updateMany({
     where:{userId:testUser.id, effectiveTo:null}, data:{effectiveTo:new Date()},
@@ -1446,6 +1455,7 @@ try {
       await business.fill(directBusinessName);
       await proposal.getByLabel("Customer name").fill(directCustomerName);
       await proposal.getByLabel("Phone").fill("+1 202 555 0175");
+      await proposal.getByLabel("Email").fill("walkin@example.invalid");
     }
     const title = repeat ? "Repeat order" : "Direct service";
     await customerNote.fill(customerNotes[repeat ? 1 : 0]);
@@ -1536,6 +1546,20 @@ try {
   assert.equal(await pipelineCount(),initialPipeline);
   assert.equal(await db.workRecord.count({where:{kind:"customers",title:directCustomerName}}),1);
   if (process.env.VISUAL_CHECK) await page.screenshot({path:".next/direct-list.png",fullPage:true});
+  await page.goto(origin + "/quotes?q=Direct+service");
+  const quoteActions = page.locator(".quote-record").filter({hasText:"Direct service"});
+  const quoteRow = page.locator(".quote-records tbody tr").filter({has:quoteActions});
+  assert.equal(await quoteRow.locator('td[data-label="Customer name"]').innerText(),directCustomerName);
+  assert.equal(await quoteRow.locator('td[data-label="Company name"]').innerText(),directBusinessName);
+  assert(await quoteActions.getByRole("button",{name:"Payment"}).isDisabled());
+  const whatsapp = new URL(await quoteActions.getByRole("link",{name:"WhatsApp"}).getAttribute("href"));
+  const quoteEmail = new URL(await quoteActions.getByRole("link",{name:"Email"}).getAttribute("href"));
+  assert.equal(whatsapp.origin + whatsapp.pathname,"https://wa.me/12025550175");
+  assert.equal(quoteEmail.protocol,"mailto:");
+  assert.equal(quoteEmail.pathname,"walkin@example.invalid");
+  assert.equal(quoteEmail.searchParams.get("body"),whatsapp.searchParams.get("text"));
+  assert.match(quoteEmail.searchParams.get("body"),/Direct service[\s\S]+LKR 1,200.00/);
+  assert.doesNotMatch(quoteEmail.searchParams.get("body"),/Proposal only|Call after/);
   for (const path of ["/sales/prospects","/dashboard","/dashboard/business-performance?view=activity","/dashboard/business-performance?view=performance"]) {
     await page.goto(origin+path);
     const directCard = page.locator("main a.panel").filter({hasText:"Direct Business"});

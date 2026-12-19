@@ -21,7 +21,7 @@ import {
   suggestionSize,
 } from "@/lib/followups";
 import { isOrgAdmin, isSalesperson } from "@/lib/permissions";
-import { UserSearch, Phone } from "lucide-react";
+import { UserSearch, Phone, CreditCard, Mail, MessageCircle } from "lucide-react";
 import { FollowupCategories } from "./followup-categories";
 import { canMonitor, dashboardSalespeople } from "./monitoring";
 import { leadStages } from "./dashboard-filters";
@@ -478,12 +478,60 @@ async function recordContacts(
         direct.customer ||
         customer?.name ||
         (kind === "prospects" || kind === "customers" ? title : undefined);
-      const phone =
-        customer?.fields.consent === "no" || direct.consent === "no"
-          ? undefined
-          : customer?.fields.phone || direct.phone;
-      return [id, { id, number, kind, status, phone, customerName }];
+      const companyName = direct.customerBusinessName || customer?.fields.businessName ||
+        (customer?.fields.type === "business" ? customer.fields.legalName : undefined);
+      const quoteCustomer = companyName && companyName === customerName
+        ? customer?.fields.contact
+        : customerName;
+      const optedOut = customer?.fields.consent === "no" || direct.consent === "no";
+      const phone = optedOut ? undefined : customer?.fields.phone || direct.phone;
+      const email = optedOut ? undefined : customer?.fields.email;
+      const canShare = !optedOut && (!customerId || !!customer);
+      return [id, { id, number, kind, status, phone, email, customerName, quoteCustomer, companyName, canShare }];
     }),
+  );
+}
+
+function QuoteActions({ row, contact }: {
+  row: WorkRecord;
+  contact?: { phone?: string; email?: string; canShare: boolean };
+}) {
+  const fields = row.fields as Values;
+  const subject = "Quotation " + row.number + " – " + row.title.replace(/[\r\n]+/g, " ");
+  const message = [
+    fields.customer ? "Hello " + fields.customer + "," : "Hello,",
+    "",
+    subject,
+    "Total: " + money(row.amount),
+    fields.due && "Valid through: " + fields.due,
+    "",
+    "Thank you,",
+    "Bizmaster Solutions",
+  ].filter(line => line !== undefined).join("\r\n");
+  const body = encodeURIComponent(message);
+  const phone = (contact?.phone || "").replace(/[\s().-]/g, "")
+    .replace(/^\+|^00/, "").replace(/^0(?=\d{9}$)/, "94");
+  const number = /^[1-9]\d{7,14}$/.test(phone) ? phone : "";
+  const email = encodeURIComponent(contact?.email || "").replace("%40", "@");
+  return (
+    <div className="quote-actions">
+      <button type="button" className="secondary" disabled title="Payment coming soon">
+        <CreditCard aria-hidden="true" /> Payment
+      </button>
+      {!contact?.canShare ? <>
+        <button className="secondary" disabled title="Contact unavailable"><MessageCircle aria-hidden="true" /> WhatsApp</button>
+        <button className="secondary" disabled title="Contact unavailable"><Mail aria-hidden="true" /> Email</button>
+      </> : <>
+        <a className="secondary" href={`https://wa.me/${number}?text=${body}`}
+          target="_blank" rel="noopener noreferrer" title="Share quotation summary on WhatsApp">
+          <MessageCircle aria-hidden="true" /> WhatsApp
+        </a>
+        <a className="secondary" href={`mailto:${email}?subject=${encodeURIComponent(subject)}&body=${body}`}
+          title="Email quotation summary">
+          <Mail aria-hidden="true" /> Email
+        </a>
+      </>}
+    </div>
   );
 }
 
@@ -1008,7 +1056,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
   const steps = followups?.items.slice(0, suggestionSize) ?? [];
   const [notes, sources, payments] = await Promise.all([
     inlineNotes(member, followups || kind === "orders" ? [...rows, ...steps] : []),
-    kind === "orders" ? recordContacts(member, rows) : followupSources(member, followups ? [
+    kind === "orders" || kind === "quotes" ? recordContacts(member, rows) : followupSources(member, followups ? [
       ...rows.flatMap(row => row.sourceId ? [row.sourceId] : []),
       ...steps.map(item => item.id),
     ] : []),
@@ -1315,7 +1363,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
             </div>
             <RecordClock start={kind === "prospects" || followups ? Temporal.Now.instant().epochMilliseconds : undefined}>
             <Table
-              className={followups ? "followup-records" : kind === "orders" ? "order-records" : undefined}
+              className={followups ? "followup-records" : kind === "orders" ? "order-records" : kind === "quotes" ? "quote-records" : undefined}
               columns={[
                 "Record",
                 "Status",
@@ -1323,7 +1371,8 @@ async function List({ member, kind, params: query, mode, seller }: View & {
                 ...(followups || kind === "orders" ? ["Customer name", "Latest note"] : []),
                 ...(kind === "orders" ? ["Payment status", "Order total", "Advance", "Total received", "Balance due"] : []),
                 ...(kind === "followups" ? ["Related stage"] : []),
-                ...(adminQuotes ? ["Customer", "Created by"] : []),
+                ...(kind === "quotes" ? ["Customer name", "Company name"] : []),
+                ...(adminQuotes ? ["Created by"] : []),
                 "Owner",
                 ...(mod.money && kind !== "orders" ? ["Value"] : []),
                 ...(kind === "targets" ? ["Actual", "Attainment"] : []),
@@ -1337,6 +1386,11 @@ async function List({ member, kind, params: query, mode, seller }: View & {
                   <div className="followup-contact" key={r.id}>
                     <RecordLink row={r} />
                     <CallLink phone={sources.get(r.sourceId ?? "")?.phone} />
+                  </div>
+                ) : kind === "quotes" ? (
+                  <div className="quote-record" key={r.id}>
+                    <RecordLink row={r} />
+                    <QuoteActions row={r} contact={sources.get(r.id)} />
                   </div>
                 ) : <RecordLink key={r.id} row={r} />,
                 ...(followups && r.dueAt && editable(kind, r.status) ? [
@@ -1360,7 +1414,11 @@ async function List({ member, kind, params: query, mode, seller }: View & {
                   money(payments[index].due),
                 ] : []),
                 ...(followups ? [relatedLink(sources.get(r.sourceId ?? ""))] : []),
-                ...(adminQuotes ? [(r.fields as Values).customer || "—", r.creator.displayName] : []),
+                ...(kind === "quotes" ? [
+                  sources.get(r.id)?.quoteCustomer || "—",
+                  sources.get(r.id)?.companyName || "—",
+                ] : []),
+                ...(adminQuotes ? [r.creator.displayName] : []),
                 r.owner.displayName,
                 ...(mod.money && kind !== "orders" ? [money(r.amount)] : []),
                 ...(kind === "targets" ? [money(progress[index].actual), progress[index].attainment] : []),

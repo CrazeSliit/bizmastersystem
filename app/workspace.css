@@ -774,19 +774,19 @@ table:has(.prospect-age[data-time="Elapsed"]) th:last-child,
   overflow-wrap: anywhere;
 }
 @media (max-width: 640px) {
-  :is(.followup-records, .order-records),
-  :is(.followup-records, .order-records) tbody {
+  :is(.followup-records, .order-records, .quote-records),
+  :is(.followup-records, .order-records, .quote-records) tbody {
     display: block;
     white-space: normal;
   }
-  :is(.followup-records, .order-records) thead {
+  :is(.followup-records, .order-records, .quote-records) thead {
     position: absolute;
     clip-path: inset(50%);
     width: 1px;
     height: 1px;
     overflow: hidden;
   }
-  :is(.followup-records, .order-records) tr {
+  :is(.followup-records, .order-records, .quote-records) tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
@@ -794,20 +794,43 @@ table:has(.prospect-age[data-time="Elapsed"]) th:last-child,
     padding: 14px 0;
     border-top: 1px solid var(--edge);
   }
-  :is(.followup-records, .order-records) td {
+  :is(.followup-records, .order-records, .quote-records) td {
     padding: 0;
     border: 0;
     overflow-wrap: anywhere;
   }
-  :is(.followup-records, .order-records) td:nth-child(n+3) { grid-column: 1 / -1; }
-  :is(.followup-records, .order-records) td[data-label="Customer name"],
+  :is(.followup-records, .order-records, .quote-records) td:nth-child(n+3) { grid-column: 1 / -1; }
+  :is(.followup-records, .order-records, .quote-records) td[data-label="Customer name"],
   .order-records td:first-child { min-width: 0; max-width: none; }
+  .quote-records .quote-record { width: auto; min-width: 0; }
   .followup-records td:nth-child(3) { white-space: nowrap; }
   .followup-records td:nth-child(n+4)::before,
-  .order-records td:nth-child(n+3)::before {
+  :is(.order-records, .quote-records) td:nth-child(n+3)::before {
     content: attr(data-label) " · ";
     color: var(--sub);
   }
+}
+.quote-record {
+  width: min(340px, 72vw);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.quote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+.quote-actions .secondary {
+  gap: 5px;
+  padding: 6px 9px;
+  font-size: 12px;
+}
+.quote-actions a {
+  color: var(--action);
+}
+.quote-actions a[href^="https://wa.me"] svg {
+  color: #159664;
 }
 .followup-contact {
   display: grid;

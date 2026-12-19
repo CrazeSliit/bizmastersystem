@@ -240,11 +240,7 @@ export async function Analytics({
             )}
             <label>
               Through
-              <input
-                type="date"
-                name="end"
-                defaultValue={end}
-              />
+              <input type="date" name="end" defaultValue={end} />
             </label>
             <label className="check">
               <input type="checkbox" name="mine" defaultChecked={!!params.mine} />

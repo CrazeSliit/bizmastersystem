@@ -29,8 +29,8 @@
 .watermark {
   position: absolute;
   top: 36cqw;
-  left: 20%;
-  width: 61%;
+  left: 20.5%;
+  width: 59%;
   height: auto;
   pointer-events: none;
   user-select: none;
@@ -131,6 +131,10 @@
   grid-template-columns: 1fr minmax(32%, max-content);
   gap: 12px;
   padding: 3px 9% 3px 0;
+  border-bottom: none;
+}
+.totals dt {
+  color: inherit;
 }
 .totals dd {
   margin: 0;
@@ -185,6 +189,7 @@
   }
   .sheet {
     position: relative;
+    scroll-margin-top: 72px;
     min-height: calc(100cqw * 297 / 210);
     display: flex;
     flex-direction: column;

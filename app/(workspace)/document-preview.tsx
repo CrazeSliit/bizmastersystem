@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import type { DocumentLine, WorkRecord } from "@/lib/generated/prisma/client";
 import type { Values } from "@/lib/records";
-import { displayStage, modules, recordPath } from "@/lib/modules";
+import { displayStage, recordPath } from "@/lib/modules";
 import { formatAmount } from "@/lib/pricing";
 import { getDb } from "@/lib/db";
 import { balance } from "@/lib/commerce";
@@ -90,9 +90,10 @@ async function Totals({ row }: { row: WorkRecord }) {
   }
   if (Number(fields.discountTotal) > 0) entries.push(["Discount", "-" + fields.discountTotal]);
   if (Number(fields.tax) > 0) entries.push([fields.subtotal ? "Tax" : "Tax included", fields.tax]);
-  const totalLabel = order ? "Order total" : row.kind === "payments"
-    ? row.status === "reversed" ? "Amount reversed" : "Amount received"
-    : "Total";
+  let totalLabel = order ? "Order total" : "Total";
+  if (row.kind === "payments") {
+    totalLabel = row.status === "reversed" ? "Amount reversed" : "Amount received";
+  }
   entries.push([totalLabel, row.amount ?? fields.total]);
   if (Number(fields.advanceDue) > 0 && row.status !== "cancelled") {
     entries.push(["Required advance", fields.advanceDue]);
@@ -135,14 +136,15 @@ export function DocumentPreview({
   const f = row.fields as Values;
   const receipt = row.kind === "payments";
   const bill = row.kind === "orders" || row.kind === "invoices";
-  const dueLabel = row.kind === "orders" ? "Quote valid through" :
-    row.kind === "quotes" || row.kind === "price-lists" ? "Valid through" : "Due";
+  const dueLabel = row.kind === "orders"
+    ? "Quote valid through"
+    : row.kind === "quotes" || row.kind === "price-lists" ? "Valid through" : "Due";
   const status = displayStage(row.kind, row.status).replaceAll("_", " ");
   return (
     <div className={`stack ${styles.preview}`}>
       <div className={`no-print between ${styles.actions}`}>
         <Link href={recordPath(row.kind, row.id)}>
-          <ArrowLeft /> Back to {modules[row.kind].singular}
+          <ArrowLeft /> {row.kind === "quotes" ? "Back to quote" : "Back to record"}
         </Link>
         <Print />
       </div>

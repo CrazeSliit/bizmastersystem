@@ -258,11 +258,13 @@ export async function Document({
   if (preview) return <DocumentPreview row={row} lines={lines} organization={member.organization} />;
   const dateLabel = row.kind === "quotes" ? "Valid through" : "Due";
   const values = row.kind === "invoices" && row.status === "issued" ? await balance(db, row) : null;
-  const receipt = row.kind === "payments" && ["posted", "reconciled", "reversed"].includes(row.status);
-  const credit = row.kind === "credit-notes" && row.status === "issued";
+  const credit = row.kind === "credit-notes";
+  const previewLink = printable(row) && (
+    <Link href={recordPath(row.kind, row.id) + "/preview"}>Print preview</Link>
+  );
   return (
     <>
-      {(receipt || credit) && (
+      {previewLink && (row.kind === "payments" || credit) ? (
         <Card title={credit ? "Credit note" : "Payment receipt"}>
           <div className="between">
             <Brand />
@@ -278,9 +280,9 @@ export async function Document({
           </p>
           <strong>LKR {row.amount?.toFixed(2)}</strong>
           <p>{credit ? fields.justification : fields.method + " · " + fields.code}</p>
+          {previewLink}
         </Card>
-      )}
-      {lines.length > 0 && (
+      ) : lines.length > 0 ? (
         <Card>
           <div className="between">
             <Brand />
@@ -296,20 +298,18 @@ export async function Document({
           </p>
           {fields.customer && <strong>{fields.customer}</strong>}
           {fields.address && <p>{fields.address}</p>}
-          {lines.length > 0 && (
-            <Table
-              columns={["Description", "Units", "Price", "Discount", "Net", "Tax", "Total"]}
-              rows={lines.map((l) => [
-                l.description,
-                l.quantity + " " + l.unit,
-                l.price.toFixed(2),
-                l.discount.add(l.allocated).toFixed(2),
-                l.net.toFixed(2),
-                l.tax.toFixed(2),
-                l.total.toFixed(2),
-              ])}
-            />
-          )}
+          <Table
+            columns={["Description", "Units", "Price", "Discount", "Net", "Tax", "Total"]}
+            rows={lines.map((l) => [
+              l.description,
+              l.quantity + " " + l.unit,
+              l.price.toFixed(2),
+              l.discount.add(l.allocated).toFixed(2),
+              l.net.toFixed(2),
+              l.tax.toFixed(2),
+              l.total.toFixed(2),
+            ])}
+          />
           <div className="between">
             <span>{fields.tax && <>Tax · LKR {fields.tax}</>}</span>
             <strong>Total · LKR {row.amount?.toFixed(2)}</strong>
@@ -321,9 +321,9 @@ export async function Document({
             </p>
           )}
           <p>{fields.terms}</p>
+          {previewLink}
         </Card>
-      )}
-      {printable(row) && <Link href={recordPath(row.kind, row.id) + "/preview"}>Print preview</Link>}
+      ) : previewLink}
       {values && (
         <Card title="Settlement">
           <div className="stats">
