@@ -3,6 +3,8 @@ import { DirectBusinessCard, directCounts, directHref } from "./direct-card";
 import { directSaleCounts, periodReceivables, totalSales } from "@/lib/metrics";
 import { cashSeries, StatusRing, Trend } from "./charts";
 import { SellerFilter } from "./seller-filter";
+import { SalesTeam } from "./sales-team";
+import { notFound } from "next/navigation";
 import Link from "next/link";
 import { Banknote, CircleDollarSign, ClipboardList, ReceiptText } from "lucide-react";
 import { can, orgAccess, type Member } from "@/lib/access";
@@ -81,6 +83,17 @@ export async function dashboardSalespeople(organizationId: string) {
     select: { id: true, displayName: true, normalizedEmail: true },
     orderBy: [{ displayName: "asc" }, { id: "asc" }],
   });
+}
+
+// Resolve the roster on the server for both the overview and its record lists.
+// An unknown ID must never fall back to an unfiltered organization-wide list.
+export async function dashboardTeam(member: Member, id?: string) {
+  if (!canMonitor(member)) notFound();
+  const people = await dashboardSalespeople(member.organizationId);
+  const seller = people.find((person) => person.id === id);
+  if (id && id !== "all" && !seller) notFound();
+  const ownerId = seller?.id ?? { in: people.map((person) => person.id) };
+  return { people, seller, ownerId, label: seller?.displayName ?? "All salespeople" };
 }
 
 export async function AdminDashboard({ member, params }: { member: Member; params: Params }) {
@@ -288,6 +301,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
         {kind && <input type="hidden" name="activity" value={kind} />}
         {query && <input type="hidden" name="search" value={query} />}
       </DashboardFilters>
+      <SalesTeam people={people} filters={filters} />
       <div className="stats dashboard-stats">
         <DirectBusinessCard member={member} range={filters.range} ownerId={ownerId} total={direct.total} />
         {cards.map(({ label, value, icon: Icon, note }) => (

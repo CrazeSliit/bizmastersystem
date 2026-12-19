@@ -1,23 +1,267 @@
+.board {
+  container: board / inline-size;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.column {
+  --accent: #7542b6;
+  container: column / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--panel));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--accent) 4%, var(--panel));
+}
+
+.column:last-child {
+  --accent: #087e74;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px;
+  font-size: clamp(20px, 4cqi, 24px);
+  letter-spacing: -0.035em;
+  scroll-margin-top: 100px;
+}
+
+.title svg {
+  width: 40px;
+  height: 40px;
+  padding: 9px;
+  border-radius: 12px;
+  color: white;
+  background: var(--accent);
+}
+
+.jumps {
+  display: none;
+}
+
+.column :global(.stack),
+.column :global(.grid2),
+.column :global(.stats) {
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.column :global(.panel) {
+  min-width: 0;
+  padding: 16px;
+}
+
+.column :global(.stats),
+.column :global(.followup-tabs) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.column :global(.metric) {
+  padding: 14px;
+  gap: 6px;
+}
+
+.column :global(.metric) strong {
+  font-size: clamp(17px, 4cqi, 22px);
+}
+
+.column :global(.prospect-pie) {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px 24px;
+}
+
+.column :global(.prospect-pie) > div:first-child {
+  grid-column: 1 / -1;
+}
+
+.column :global(.prospect-disc) {
+  width: clamp(100px, 27cqi, 148px);
+}
+
+.column :global(.payment-cards) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.column :global(.payment-cards .metric) {
+  padding: 12px;
+  grid-template-rows: subgrid;
+  grid-row: span 3;
+}
+
+.column :global(.payment-cards strong) {
+  font-size: clamp(15px, 3cqi, 19px);
+}
+
+.column :global(.payment-cards svg) {
+  display: none;
+}
+
+.column :global(.table-wrap) {
+  min-width: 0;
+}
+
+.column th,
+.column td {
+  padding: 10px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Keep each salesperson or project together inside its half of the page. */
+.details,
+.details tbody {
+  display: block;
+}
+
+.details thead {
+  position: absolute;
+  clip-path: inset(50%);
+  height: 1px;
+  width: 1px;
+  overflow: hidden;
+}
+
+.details tr {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px 0;
+}
+
+.details tr + tr {
+  border-top: 1px solid var(--edge);
+}
+
+.details td {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.details td:first-child {
+  grid-column: 1 / -1;
+  font-weight: 650;
+  font-size: 14px;
+}
+
+.details td:not(:first-child)::before {
+  content: attr(data-label);
+  font-size: 12px;
+  color: var(--sub);
+}
+
+@container column (min-width: 480px) {
+  .column :global(.grid2) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+}
+
+@container column (max-width: 460px) {
+  .column :global(.payment-cards) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .column :global(.payment-cards .metric) {
+    grid-row: auto;
+    grid-template-rows: auto auto;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+
+  .column :global(.payment-cards small) {
+    grid-column: 1 / -1;
+  }
+
+  .column :global(.prospect-pie) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .column :global(.followup-tabs a) {
+    padding: 10px 7px;
+    gap: 4px;
+    font-size: 13px;
+  }
+
+  .column :global(.followup-tabs svg) {
+    display: none;
+  }
+
+  .details tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container board (max-width: 699px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .jumps {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .jumps a {
+    flex: 1;
+    gap: 6px;
+    justify-content: center;
+    padding: 12px 4px;
+    border: 1px solid var(--edge);
+    background: var(--panel);
+    color: var(--action);
+    font-size: 13px;
+    font-weight: 600;
+    text-align: center;
+  }
+}
+
+@container board (max-width: 400px) {
+  .column {
+    padding: 9px;
+  }
+
+  .column :global(.stats:not(.payment-cards)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .shortcuts {
-  container-type: inline-size;
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px;
 }
 
 .shortcuts a {
   --tone: #7941c5;
   flex: 1 1 0;
-  min-height: 80px;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 88px;
   margin: 0;
-  padding: 14px;
-  gap: 10px;
+  padding: 10px 4px;
+  gap: 7px;
   border: 1px solid color-mix(in srgb, var(--tone) 18%, var(--panel));
   border-radius: 12px;
   background: linear-gradient(110deg, color-mix(in srgb, var(--tone) 7%, var(--panel)), var(--panel) 90%);
   box-shadow: 0 2px 4px #15295008;
   color: var(--ink);
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 650;
   letter-spacing: -0.02em;
   transition: border-color 150ms, box-shadow 150ms;
@@ -37,11 +281,6 @@
   color: white;
 }
 
-.shortcuts .arrow {
-  margin-left: auto;
-  color: color-mix(in srgb, var(--tone) 70%, var(--ink));
-}
-
 .shortcuts a:is(:hover, :focus-visible) {
   color: var(--ink);
   background: color-mix(in srgb, var(--tone) 10%, var(--panel));
@@ -49,21 +288,9 @@
   box-shadow: 0 3px 10px color-mix(in srgb, var(--tone) 14%, transparent);
 }
 
-@container (max-width: 1010px) {
+@container column (max-width: 479px) {
   .shortcuts a {
-    justify-content: center;
-    flex-direction: column;
-    gap: 7px;
-    padding: 12px 6px;
-    font-size: 15px;
-  }
-
-  .shortcuts .arrow { display: none; }
-}
-
-@container (max-width: 570px) {
-  .shortcuts a {
-    flex-basis: calc(50% - 6px);
+    flex-basis: calc(50% - 4px);
     flex-direction: row;
     min-height: 64px;
   }

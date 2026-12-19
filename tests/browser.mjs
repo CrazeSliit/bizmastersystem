@@ -27,6 +27,9 @@ const postgres = new EmbeddedPostgres({
   port,
   user: "postgres",
   password,
+  // Prisma sends UTC timestamps without an offset. Keep the test server's
+  // clock and query bounds in UTC regardless of the host's local time zone.
+  postgresFlags: ["-c", "timezone=UTC"],
   persistent: false,
   autoRehydrateSymlinks: true,
   onLog: () => {},
@@ -933,8 +936,23 @@ try {
   await directTeam.getByRole("link",{name:"sales-one"}).waitFor();
   assert.equal(await directTeam.locator("tbody tr").count(),2);
   await page.goto(origin + "/dashboard?period=custom&from=2024-02-28&to=2024-02-28");
-  await businessButton.click();
-  await page.getByRole("link", {name:"Sales Activities", exact:true}).click();
+  const teamNav = page.getByRole("navigation", {name:"Salesperson dashboards"});
+  const everyone = teamNav.getByRole("link", {name:"All salespeople (2)"});
+  await everyone.waitFor();
+  assert.equal(await teamNav.getByRole("link").count(), 3);
+  await teamNav.getByRole("link",{name:secondSeller.displayName}).click();
+  await page.waitForURL(url => url.pathname === "/dashboard/business-performance"
+    && url.searchParams.get("seller") === secondSeller.id);
+  await page.getByRole("heading", {name:"Sales Performance", exact:true}).waitFor();
+  assert.equal(await sellerSearch.inputValue(), secondSeller.displayName);
+  await everyone.click();
+  await page.waitForURL(url => !url.searchParams.has("seller") && url.searchParams.get("from") === "2024-02-28");
+  const business = page.getByRole("region", { name: "Business Performance" });
+  const activities = business.getByRole("region", { name: "Sales Activities", exact:true });
+  const performance = business.getByRole("region", { name: "Sales Performance", exact:true });
+  await activities.waitFor();
+  await performance.waitFor();
+  assert.equal(await page.getByRole("combobox", { name: "Period", exact: true }).count(), 1);
   const activityTeam = page.locator("section").filter({has:page.getByRole("heading",{name:"Activity by salesperson"})});
   await activityTeam.getByRole("link", {name:"sales-one"}).waitFor();
   assert.equal(await sellerSearch.inputValue(), "All salespeople");
@@ -963,12 +981,13 @@ try {
         dueAt:new Date("2024-03-01T10:00:00Z"), amount:"5000" },
     ],
   });
-  await page.getByRole("link",{name:"Sales Performance",exact:true}).click();
+  // Refresh both panels after inserting the renewal fixtures.
+  await page.reload();
   const salesTeam = page.locator("section").filter({has:page.getByRole("heading",{name:"Sales by salesperson"})});
   await salesTeam.getByRole("link", {name:"sales-one"}).waitFor();
-  assert.equal(await directSales.count(), 0);
+  assert.equal(await directSales.count(), 1);
   assert.equal(await salesTeam.locator("tr").filter({hasText:secondSeller.displayName}).locator("td").nth(1).innerText(),"1");
-  const adminFigures = page.locator(".dashboard-stats:visible strong");
+  const adminFigures = performance.locator(".dashboard-stats:visible strong");
   const paymentCards = page.getByRole("region", { name: "Order payment totals" });
   const paymentAmounts = async () => {
     await paymentCards.waitFor();
@@ -990,7 +1009,7 @@ try {
     "Yearly","1","LKR 75,000.00","LKR 6,250.00",
     "Total","3","LKR 85,000.00","LKR 16,250.00",
   ]);
-  assert.equal(await subscriptionSection.getByRole("link").getAttribute("href"), "/contracts");
+  assert.equal(await subscriptionSection.getByRole("link").getAttribute("href"), "/contracts?owner=all");
   const renewalSection = page.locator("section:visible").filter({
     has:page.getByRole("heading",{name:"Renewals",exact:true}),
   });
@@ -1008,10 +1027,44 @@ try {
   assert.equal(await projectRows.count(), 1, JSON.stringify(await projectRows.allTextContents()));
   assert.equal(await salesTeam.locator("tbody tr").count(), 2);
   if (process.env.VISUAL_CHECK) await page.screenshot({path:".next/team-sales.png",fullPage:true});
+  const teamShortcuts = activities.getByRole("navigation",{name:"Sales Activities"});
+  assert.deepEqual(await teamShortcuts.getByRole("link").evaluateAll(links => links.map(a=>a.getAttribute("href"))),
+    ["/sales/prospects?owner=all","/sales/leads?owner=all","/quotes?owner=all","/orders/all?owner=all","/followups?seller=all"]);
   await salesTeam.getByRole("link",{name:secondSeller.displayName}).click();
   await page.waitForURL(url => url.searchParams.get("seller") === secondSeller.id);
   assert.equal(await sellerSearch.inputValue(),secondSeller.displayName);
   assert.equal(await salesTeam.locator("tbody tr").count(), 1);
+  assert.equal(await activityTeam.locator("tbody tr").count(), 1);
+  assert.equal(await teamNav.getByRole("link",{name:secondSeller.displayName}).getAttribute("aria-current"), "page");
+  const sellerDetails = await browser.newPage({storageState:await page.context().storageState()});
+  trackErrors(sellerDetails);
+  try {
+    const activityLinks = activities.locator(".monitor-bars").first();
+    for (const name of ["Prospects","Leads","Quotes","Orders"]) {
+      const url = await activityLinks.getByRole("link",{name,exact:true}).getAttribute("href");
+      await sellerDetails.goto(origin + url);
+      assert.equal(new URL(sellerDetails.url()).searchParams.get("from"), "2024-02-28");
+      if (name === "Orders") {
+        await sellerDetails.getByText(/SO-SECOND/).first().waitFor();
+        assert.equal(await sellerDetails.getByText(/SO-ADMIN|SO-PRIOR/).count(), 0);
+      } else {
+        await sellerDetails.getByText("Salesperson · " + secondSeller.displayName).waitFor();
+        if (name === "Quotes") {
+          await sellerDetails.getByText(/QT-SECOND/).first().waitFor();
+          assert.equal(await sellerDetails.getByText(/QT-ADMIN/).count(), 0);
+        } else if (name === "Prospects") {
+          assert.equal(await sellerDetails.locator(".prospect-sources strong").first().innerText(), "1");
+          await sellerDetails.getByRole("link", {name:/Observation/}).click();
+          await sellerDetails.waitForURL(url => url.searchParams.get("source") === "observation");
+          assert.equal(new URL(sellerDetails.url()).searchParams.get("owner"), secondSeller.id);
+        } else await sellerDetails.getByText("Total leads 1",{exact:true}).waitFor();
+      }
+    }
+    await sellerDetails.goto(origin + "/dashboard/business-performance?seller="+otherAdmin.id);
+    await sellerDetails.getByRole("heading",{name:"Page unavailable"}).waitFor();
+  } finally {
+    await sellerDetails.close();
+  }
   assert.deepEqual((await adminFigures.allTextContents()).slice(1,3), ["LKR 10,000.00","LKR 65,000.00"]);
   assert.deepEqual(await paymentAmounts(), ["LKR 0.00", "LKR 65,000.00", "LKR 0.00"]);
   assert.deepEqual(await subscriptionCells(), [
@@ -1034,7 +1087,8 @@ try {
     await subscriptionSection.screenshot({path:".next/subscriptions-mobile.png"});
   }
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
-  await page.getByRole("link",{name:"Sales Activities",exact:true}).click();
+  await business.getByRole("link",{name:"Sales Activities",exact:true}).click();
+  await page.waitForURL(url => url.hash === "#sales-activities");
   await activityTeam.getByRole("link", {name:"sales-one"}).waitFor();
   assert.equal(await sellerSearch.inputValue(), "sales-one");
   assert.equal(await activityTeam.locator("tbody tr").count(), 1);
@@ -1074,21 +1128,24 @@ try {
   });
   await page.goto(origin+"/dashboard");
   await page.locator("main h1").first().waitFor();
-  const business = page.getByRole("region", { name: "Business Performance" });
   await businessButton.click();
   await business.waitFor();
-  const activityCard = business.getByRole("link", { name: "Sales Activities" });
-  const performanceCard = business.getByRole("link", { name: "Sales Performance" });
-  const left = await activityCard.boundingBox();
-  const right = await performanceCard.boundingBox();
-  assert(left.y === right.y && left.x + left.width < right.x);
+  await activities.getByRole("heading", { name: "Prospects by source" }).waitFor();
+  await performance.getByRole("heading", { name: "Introduced sales" }).waitFor();
   if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/business-desktop.png" });
-  await activityCard.click();
   const shortcuts = page.getByRole("navigation", { name: "Sales Activities" });
   await shortcuts.waitFor();
+  assert.equal(await teamNav.count(), 0);
   const openFollowupsHeading = page.getByRole("heading", { name: "Open follow-ups", exact: true });
-  for (const width of [360, 768, 1400]) {
+  for (const width of [360, 768, 1024, 1400]) {
     await page.setViewportSize({ width, height: 920 });
+    if (process.env.VISUAL_CHECK) await business.screenshot({path: ".next/columns-" + width + ".png"});
+    const left = await activities.boundingBox();
+    const right = await performance.boundingBox();
+    if (width === 360) assert(left.y + left.height < right.y);
+    else assert(left.y === right.y && left.x + left.width < right.x);
+    assert(await business.evaluate(el => el.scrollWidth <= el.clientWidth), "Overflow at " + width);
+    assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
     const heading = await openFollowupsHeading.evaluate(element => ({
       size: parseFloat(getComputedStyle(element).fontSize),
       right: element.getBoundingClientRect().right,
@@ -1105,7 +1162,7 @@ try {
       return { top, height, right, fits: link.scrollWidth <= link.clientWidth };
     }));
     assert(shortcutRows.every(link => link.height >= 60 && link.right <= width && link.fits));
-    assert.equal(new Set(shortcutRows.map(link => link.top)).size, width === 360 ? 3 : 1);
+    assert.equal(new Set(shortcutRows.map(link => link.top)).size, width === 1400 ? 1 : 3);
     if (process.env.VISUAL_CHECK) {
       await shortcuts.screenshot({ path: ".next/activity-shortcuts-" + width + ".png" });
       await openFollowupsHeading.locator("..").screenshot({ path: ".next/open-followups-" + width + ".png" });
@@ -1132,28 +1189,21 @@ try {
       ["Follow-ups", "/followups"],
     ],
   );
-  const activityBars = page.locator(".monitor-bars:visible").first();
+  const activityBars = activities.locator(".monitor-bars:visible").first();
   assert.deepEqual(await activityBars.getByRole("link").allTextContents(),
     ["Prospects", "Leads", "Quotes", "Invoices", "Follow-ups", "Activities"]);
   await page.getByRole("heading", { name: "Leads by stage" }).waitFor();
-  assert.equal(await page.getByRole("heading", { name: "Introduced sales" }).count(), 0);
-  if (process.env.VISUAL_CHECK) await page.screenshot({path: ".next/sales-activity.png", fullPage:true});
-  await businessButton.click();
-  await performanceCard.click();
-  await page.getByRole("heading", { name: "Sales Performance" }).waitFor();
-  await page.getByRole("link", { name: /^Booked sales/ }).waitFor();
-  assert.equal(await page.locator(".status-ring:visible").count(), 2);
-  assert.equal(await page.locator(".monitor-bars:visible").count(), 1);
-  assert.equal(await page.locator(".monitor-bars:visible").last().locator("strong").count(), 3);
-  assert.equal(await page.getByRole("region", {name:"Prospects by source"}).count(), 0);
+  assert.equal(await activities.getByRole("heading", { name: "Introduced sales" }).count(), 0);
+  await performance.getByRole("link", { name: /^Booked sales/ }).waitFor();
+  assert.equal(await performance.locator(".status-ring:visible").count(), 2);
+  assert.equal(await performance.locator(".monitor-bars:visible").count(), 1);
+  assert.equal(await performance.locator(".monitor-bars:visible strong").count(), 3);
+  assert.equal(await performance.getByRole("region", {name:"Prospects by source"}).count(), 0);
   await page.getByRole("heading", { name: "Accepted and completed projects" }).waitFor();
-  if (process.env.VISUAL_CHECK) await page.screenshot({path: ".next/performance.png", fullPage:true});
   await page.setViewportSize({ width: 360, height: 800 });
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
-  await businessButton.click();
-  await business.waitFor();
-  assert((await activityCard.boundingBox()).y < (await performanceCard.boundingBox()).y);
-  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await business.getByRole("link", {name:"Sales Performance",exact:true}).click();
+  await page.waitForURL(url => url.hash === "#sales-performance");
   if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/business-mobile.png" });
   await page.locator("main").getByRole("link", { name: "Dashboard", exact: true }).click();
   await page.waitForURL(origin + "/dashboard");
@@ -1337,10 +1387,9 @@ try {
   assert.equal(await page.getByText(/PJ-SO-PRIOR/).count(),0);
   assert.equal(await page.locator(".monitor-bars:visible").last().locator("strong").last().textContent(),"LKR 125,000.00");
   assert.equal(await page.getByRole("heading", { name: "Order payments", exact: true }).count(), 0);
-  await page.getByRole("link", {name:"Sales Activities", exact:true}).click();
-  await page.getByRole("heading", {name:"Sales Activities", exact:true}).waitFor();
-  assert.equal(await paymentCards.count(), 0);
-  assert.equal(await subscriptionSection.count(), 0);
+  await activities.getByRole("heading", {name:"Sales Activities", exact:true}).waitFor();
+  assert.equal(await paymentCards.count(), 1);
+  assert.equal(await subscriptionSection.count(), 1);
   assert.equal(new URL(page.url()).searchParams.get("from"), "2024-02-28");
   const sourceChart = page.getByRole("region", { name: "Prospects by source" });
   await sourceChart.getByText("No prospects from these sources").waitFor();
@@ -1627,6 +1676,10 @@ try {
   assert.doesNotMatch(quoteEmail.searchParams.get("body"),/Proposal only|Call after/);
   for (const path of ["/sales/prospects","/dashboard","/dashboard/business-performance?view=activity","/dashboard/business-performance?view=performance"]) {
     await page.goto(origin+path);
+    if (path.includes("business-performance")) {
+      await activities.waitFor();
+      await performance.waitFor();
+    }
     const directCard = page.locator("main a.panel").filter({hasText:"Direct Business"});
     assert.equal(await directCard.locator("strong").innerText(),"2");
     if (path === "/sales/prospects")

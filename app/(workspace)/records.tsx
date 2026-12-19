@@ -23,7 +23,7 @@ import {
 import { isOrgAdmin, isSalesperson } from "@/lib/permissions";
 import { UserSearch, Phone, CreditCard, Mail, MessageCircle } from "lucide-react";
 import { FollowupCategories } from "./followup-categories";
-import { canMonitor, dashboardSalespeople } from "./monitoring";
+import { canMonitor, dashboardTeam } from "./monitoring";
 import { leadStages } from "./dashboard-filters";
 import { ProspectPie, prospectSourceFilters } from "./prospect-sources";
 import {
@@ -821,12 +821,8 @@ function followupDates(params: Params, zone: string) {
 async function followupTabs(member: Member, params: Params, dueAt?: { gte?: Date; lt: Date }) {
   const db = getDb();
   const seller = params.seller && canMonitor(member) ? params.seller : undefined;
-  const people = seller ? await dashboardSalespeople(member.organizationId) : [];
-  const selected = people.find((person) => person.id === seller);
-  if (seller && seller !== "all" && !selected) notFound();
-  const ownerId = seller
-    ? selected?.id ?? { in: people.map((person) => person.id) }
-    : params.mine || isSalesperson(member) ? member.id : undefined;
+  const team = seller ? await dashboardTeam(member, seller) : null;
+  const ownerId = team?.ownerId ?? (params.mine || isSalesperson(member) ? member.id : undefined);
   const page = Math.max(1, Math.min(10000, Number.parseInt(params.stagePage ?? "1") || 1));
   const tabs = await Promise.all(
     followupSections.map(async (section) => {
@@ -852,7 +848,7 @@ async function followupTabs(member: Member, params: Params, dueAt?: { gte?: Date
   return {
     ownerId,
     seller,
-    sellerLabel: selected?.displayName ?? "All salespeople",
+    sellerLabel: team?.label,
     tabs: tabs.filter((t) => t.key !== "other" || t.count || t.history || current === t),
     current,
     items,
@@ -965,11 +961,17 @@ async function List({ member, kind, params: query, mode, seller }: View & {
   const followups = kind === "followups" ? await followupTabs(member, query, dueAt) : null;
   const params = followups ? { ...query, section: followups.current.key } : query;
   const base = filters({ member, kind, params });
+  // Quotes can be assigned to someone other than their creator. Keep the
+  // dashboard's owner scope separate from the existing Created by filter.
+  const team = params.owner && !seller && canMonitor(member) &&
+    ["prospects", "leads", "quotes", "orders", "renewals", "contracts"].includes(kind)
+    ? await dashboardTeam(member, params.owner) : null;
+  if (team) base.ownerId = team.ownerId;
   if (followups) base.ownerId = followups.ownerId;
   const sectionQuery = followups ? "?" + new URLSearchParams({
     section: followups.current.key,
     ...(followups.seller ? { seller: followups.seller } : {}),
-  }) : "";
+  }) : team ? "?" + new URLSearchParams({ owner: team.seller?.id ?? "all" }) : "";
   if (dueFilter?.period === "overdue") {
     base.status = { in: ["open", "in_progress"].filter(s => !params.status || params.status === s) };
   }
@@ -989,7 +991,8 @@ async function List({ member, kind, params: query, mode, seller }: View & {
     select: { id: true, displayName: true, normalizedEmail: true },
     orderBy: { displayName: "asc" },
   }) : [];
-  const filterCreated = kind === "leads" || adminQuotes || (isSalesperson(member) && kind === "quotes");
+  const filterCreated = kind === "leads" || adminQuotes || (isSalesperson(member) && kind === "quotes")
+    || (kind === "orders" && !!(seller || team));
   const prospectPeriod = params.period === "all" || period !== "all"
     ? period
     : params.from || params.to ? "custom" : "month";
@@ -1026,7 +1029,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
   const listWhere = selectedSource?.filter ?? where;
   function sourceHref(source?: string) {
     const query = new URLSearchParams();
-    for (const key of ["q", "period", "status", "priority", "mine", "from", "to", "sort", "size"])
+    for (const key of ["q", "period", "status", "priority", "mine", "from", "to", "sort", "size", "owner"])
       if (params[key]) query.set(key, params[key]!);
     if (source) query.set("source", source);
     return recordPath("prospects") + (query.size ? "?" + query : "");
@@ -1063,7 +1066,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
     db.workRecord.groupBy({ by: ["status"], where: listWhere, _count: true, _sum: { amount: true } }),
     kind === "orders" ? orderTotals(db,member.organizationId,where) : null,
     Promise.all(sourceCards.map(({ filter }) => db.workRecord.count({ where: filter }))),
-    includeDirect ? directSaleCounts(member, base.createdAt, params.mine ? member.id : undefined, params.q) : null,
+    includeDirect ? directSaleCounts(member, base.createdAt, team?.ownerId ?? (params.mine ? member.id : undefined), params.q) : null,
   ]);
   const total = selectedSource ? sourceCounts[sourceCards.indexOf(selectedSource)] : allSourcesTotal;
   const steps = followups?.items.slice(0, suggestionSize) ?? [];
@@ -1127,6 +1130,12 @@ async function List({ member, kind, params: query, mode, seller }: View & {
         )}
       </Heading>
       <CollectionProgress member={member} kind={kind} />
+      {team && (
+        <div className="row">
+          <strong>Salesperson · {team.label}</strong>
+          <Link href="?">Clear salesperson filter</Link>
+        </div>
+      )}
       {prospectDates && (
         <form
           key={JSON.stringify(params)}
@@ -1135,6 +1144,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           action={recordPath(kind)}
         >
           {selectedSource && <input type="hidden" name="source" value={selectedSource.key} />}
+          {team && <input type="hidden" name="owner" value={params.owner} />}
           <label>
             Search records
             <input name="q" type="search" placeholder="Name or number" defaultValue={params.q} />
@@ -1172,14 +1182,14 @@ async function List({ member, kind, params: query, mode, seller }: View & {
               {[25, 50, 100].map((size) => <option key={size}>{size}</option>)}
             </select>
           </label>
-          {!isSalesperson(member) && (
+          {!team && !isSalesperson(member) && (
             <label className="check">
               <input type="checkbox" name="mine" defaultChecked={!!params.mine} /> Mine
             </label>
           )}
           <div className="row">
             <button className="primary">Apply</button>
-            <Link className="secondary" href={recordPath(kind)}>Reset</Link>
+            <Link className="secondary" href={recordPath(kind) + sectionQuery}>Reset</Link>
           </div>
           {prospectDates.error && <p role="alert" className="error">{prospectDates.error}</p>}
         </form>
@@ -1199,7 +1209,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
               <strong>{sourceCounts[index]}</strong>
             </Link>
           ))}
-          <DirectBusinessCard member={member} prospect ownerId={params.mine ? member.id : undefined}
+          <DirectBusinessCard member={member} prospect ownerId={team?.ownerId ?? (params.mine ? member.id : undefined)}
             range={prospectPeriod === "all" ? undefined : prospectDates ?? undefined} />
         </nav>
       )}
@@ -1261,8 +1271,9 @@ async function List({ member, kind, params: query, mode, seller }: View & {
         {!prospectDates && <Filter
           key={filterCreated || finance ? JSON.stringify(params) : followups?.current.key}
           params={params}
-          clearHref={followups ? sectionQuery : seller && params.staff ? "?staff="+encodeURIComponent(params.staff) : undefined}
+          clearHref={followups || team ? sectionQuery : seller && params.staff ? "?staff="+encodeURIComponent(params.staff) : undefined}
         >
+          {team && <input type="hidden" name="owner" value={params.owner} />}
           {seller && params.staff && <input type="hidden" name="staff" value={params.staff}/>}
           {followups && <input type="hidden" name="section" value={followups.current.key} />}
           {followups?.seller && <input type="hidden" name="seller" value={followups.seller} />}
@@ -1319,7 +1330,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
               defaultValue={month.toString().slice(0, 7)}
             />
           )}
-          {!seller && !followups?.seller && !isSalesperson(member) && (
+          {!seller && !team && !followups?.seller && !isSalesperson(member) && (
             <label className="check">
               <input type="checkbox" name="mine" defaultChecked={!!params.mine} />
               Mine

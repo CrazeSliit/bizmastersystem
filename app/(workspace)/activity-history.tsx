@@ -9,6 +9,7 @@ import { money } from "@/lib/pricing";
 import { visible } from "@/lib/records";
 import { Badge, Card, Heading, Pager, date, pageSize, skip, type Params } from "./shared";
 import { PeriodFields } from "./period-fields";
+import { canMonitor, dashboardTeam } from "./monitoring";
 import { notFound } from "next/navigation";
 import styles from "./activity-history.module.css";
 
@@ -65,10 +66,13 @@ export async function ActivityHistory({
   if (staffId && !selected) notFound();
   const actorId = personal ? member.id : selected?.id;
   const directory = browseStaff && !selected;
+  const team = directory && params.owner === "all" && canMonitor(member)
+    ? await dashboardTeam(member) : null;
   const staffSearch = params.staff?.trim().slice(0, 128) ?? "";
   const root = "/sales/activities";
   const path = selected ? root + "/staff/" + selected.id : root;
   const retained = new URLSearchParams();
+  if (team || (selected && params.owner === "all")) retained.set("owner", "all");
   for (const key of ["period", "from", "to", "activity", "q", "staff", "size"])
     if (params[key]) retained.set(key, params[key]);
   const suffix = retained.size ? "?" + retained : "";
@@ -82,7 +86,7 @@ export async function ActivityHistory({
   const range = dateRange(timezone, period, params.from, params.to);
   const where = {
     organizationId,
-    actorId,
+    actorId: team?.ownerId ?? actorId,
     occurredAt: period === "all" ? undefined : range.window,
     record: {
       AND: [visible(member, kind ? [kind] : kinds)],
@@ -99,6 +103,7 @@ export async function ActivityHistory({
     <>
       {" "}
       <form className="row monitor-filter" key={JSON.stringify(params)} action={path}>
+        {retained.has("owner") && <input type="hidden" name="owner" value="all" />}
         {directory ? (
           <label>
             Staff member
@@ -157,6 +162,7 @@ export async function ActivityHistory({
       db.user.findMany({
         where: {
           organizationId,
+          id: team?.ownerId,
           OR: staffSearch
             ? [
                 { displayName: { contains: staffSearch, mode: "insensitive" } },
@@ -176,7 +182,7 @@ export async function ActivityHistory({
     return (
       <>
         <Heading title="Activities" />
-        <Card title="Activities by staff member">
+        <Card title={team ? "Activities by salesperson" : "Activities by staff member"}>
           {filters}
           <small>Select a staff member to view their activity history.</small>
           <section className={styles.byStaff}>

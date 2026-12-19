@@ -1,0 +1,55 @@
+.team,
+.team > div,
+.team a {
+  display: flex;
+  align-items: center;
+}
+
+.team {
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+
+.team > div {
+  flex: 1 1 380px;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 158px;
+  overflow: auto;
+  padding: 4px;
+}
+
+.team a {
+  min-height: 44px;
+  padding: 8px 14px;
+  gap: 8px;
+  margin: 0;
+  font-weight: 600;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 24px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.team span {
+  flex: 0 0 24px;
+  display: grid;
+  place-items: center;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--pale);
+  color: var(--action);
+  font-size: 12px;
+}
+
+.team a:is(:hover, [aria-current]) {
+  border-color: var(--action);
+  background: var(--pale);
+  color: var(--action);
+}
+
+.team [aria-current] span {
+  background: var(--button);
+  color: white;
+}

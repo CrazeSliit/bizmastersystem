@@ -1450,46 +1450,6 @@ meter::-webkit-meter-optimum-value {
 @media (max-width: 540px) {
   .direct-sales .stats { grid-template-columns: minmax(0, 1fr); }
 }
-.business-frame {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: center;
-  gap: 5%;
-  padding: 8%;
-  min-height: clamp(400px, 60vh, 650px);
-  border: 2px solid var(--edge);
-}
-.business-frame a {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 16px;
-  min-height: clamp(180px, 25vh, 280px);
-  border: 2px solid var(--action);
-  border-radius: 12px;
-  font-size: clamp(18px, 2vw, 26px);
-  font-weight: 650;
-  text-align: center;
-  color: var(--ink);
-}
-.business-frame a svg {
-  width: 42px;
-  height: 42px;
-  color: var(--action);
-}
-.business-frame a:hover,
-.business-frame a:focus-visible {
-  background: var(--pale);
-  text-decoration: none;
-}
-@media (max-width: 700px) {
-  .business-frame {
-    grid-template-columns: 1fr;
-    gap: 18px;
-    padding: 20px;
-  }
-  .business-frame a { min-height: 160px; }
-}
 .dashboard-controls {
   padding: 16px 18px;
   display: grid;
