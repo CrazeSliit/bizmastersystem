@@ -1,0 +1,103 @@
+.progress {
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.heading p {
+  margin-top: 3px;
+  font-size: 13px;
+}
+
+.switcher {
+  display: flex;
+  gap: 8px;
+  width: min(100%, 380px);
+}
+
+.switcher select {
+  min-width: 0;
+  flex: 1;
+}
+
+.values {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px 12px;
+}
+
+.values > div {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+}
+
+.values span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.values svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  color: var(--action);
+}
+
+.values strong {
+  font-size: clamp(16px, 2.2cqi, 23px);
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+
+.achievement strong {
+  color: var(--action);
+}
+
+.track {
+  background: var(--pale);
+  border-radius: 6px;
+  margin-top: 17px;
+  height: 8px;
+}
+
+.track > div {
+  background: var(--action);
+  border-radius: inherit;
+  height: 100%;
+}
+
+@container (max-width: 550px) {
+  .values {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .values > div {
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    column-gap: 10px;
+  }
+
+  .values small {
+    grid-column: 2;
+  }
+
+  .values strong,
+  .values small {
+    text-align: right;
+  }
+}

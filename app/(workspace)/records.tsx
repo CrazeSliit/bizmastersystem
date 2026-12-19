@@ -161,7 +161,11 @@ function ProspectNameFields({ row }: { row?: WorkRecord }) {
   );
 }
 
-async function Editor({ member, kind, params, row, direct = false }: { row?: WorkRecord; direct?: boolean } & View) {
+async function Editor({ member, kind, params, row, copy, direct = false }: {
+  row?: WorkRecord;
+  copy?: WorkRecord;
+  direct?: boolean;
+} & View) {
   if (!can(member, kind + (row ? ".update" : ".create"))) redirect("/403");
   const mod = modules[kind];
   if (mod.manual === false || (row && !editable(kind, row.status))) notFound();
@@ -188,13 +192,16 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
       </div>
     );
   }
-  const values = { ...((row?.fields ?? {}) as Values) };
-  if (kind === "quotes" && !row) {
+  const values = { ...((row?.fields ?? copy?.fields ?? {}) as Values) };
+  if (kind === "quotes" && copy && values.due < Temporal.Now.plainDateISO(member.organization.timezone).toString()) {
+    values.due = Temporal.Now.plainDateISO(member.organization.timezone).add({ days: 30 }).toString();
+  }
+  if (kind === "quotes" && !row && !copy) {
     values.due = Temporal.Now.plainDateISO(member.organization.timezone).add({ days: 30 }).toString();
     values.terms =
       "This quote is valid through the date shown above. It covers the products, services and quantities listed. We will quote any additional work separately for your approval.";
   }
-  const sourceId = uuid.safeParse(params.source).data;
+  const sourceId = copy?.customerId ?? uuid.safeParse(params.source).data;
   const initialSource = kind === "quotes" && !direct && !row && sourceId
     ? (await quoteSources(member, "", sourceId))[0] : undefined;
   const customers = direct && !row ? await getDb().workRecord.findMany({
@@ -232,13 +239,15 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
   if (template) values[kind === "projects" ? "tasks" : "terms"] = (template.fields as Values).body;
   return (
     <>
-      <Heading title={direct ? "New direct proposal" : (row ? "Edit " : "New ") + mod.singular} />
+      <Heading title={copy ? "Edit as new quote" : direct ? "New direct proposal" : (row ? "Edit " : "New ") + mod.singular} />
       <Card>
+        {copy && <p>Saving creates a separate direct quote. {copy.number} and any existing orders stay unchanged.</p>}
+        {kind === "quotes" && row && row.status !== "draft" && <p>Saving returns this quote to draft for review.</p>}
         <Form
           key={[params.entry, sourceId, params.template].join("-")}
           action="save"
-          back={direct ? directPath : recordPath(kind, row?.id)}
-          label={direct ? "Save proposal" : "Save"}
+          back={copy ? recordPath(kind, copy.id) : direct ? directPath : recordPath(kind, row?.id)}
+          label={copy ? "Save new quote" : direct ? "Save proposal" : "Save"}
           id={row?.id}
           version={row?.version}
         >
@@ -289,7 +298,7 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
                       : "Title"
                 }
                 value={
-                  row?.title ??
+                  row?.title ?? copy?.title ??
                   (linked && step ? (step + " · " + linked.title).slice(0, 255) : undefined)
                 }
                 required
@@ -343,7 +352,7 @@ async function Editor({ member, kind, params, row, direct = false }: { row?: Wor
               <Field name="reason" label="Reason to keep a possible duplicate" />
             )}
           </div>
-          <ExtraFields member={member} kind={kind} row={row} sourceId={sourceId} />
+          <ExtraFields member={member} kind={kind} row={row ?? copy} sourceId={sourceId} />
           {["prospects", "leads"].includes(kind) && can(member, "followups.create") && <FollowFields />}
           <p>Times use {member.organization.timezone}.</p>
           {!row && !direct && (
@@ -639,10 +648,14 @@ async function Detail({ member, kind, row }: { member: Member; kind: string; row
         <Badge status={displayStage(kind, row.status)} />
         {contact && <CallLink phone={contact.phone} />}
         {!!edit && editable(kind, row.status) && !values.collectionInvoice && (
-          <Link href={recordPath(kind, row.id) + "/edit"} className="secondary">
-            Edit
+          <Link href={recordPath(kind, row.id) + "/edit"} className={kind === "quotes" ? "primary" : "secondary"}>
+            {kind === "quotes" ? "Edit quote" : "Edit"}
           </Link>
         )}
+        {kind === "quotes" && ["accepted", "cancelled"].includes(row.status) &&
+          can(member, "quotes.create") && can(member, "customers.view") && (
+            <Link className="primary" href={recordPath(kind, row.id) + "/edit"}>Edit as new quote</Link>
+          )}
       </Heading>
       <div className="row">
         {values.salesChannel === "direct" && (
@@ -1505,6 +1518,10 @@ export async function Records({
   if (!uuid.safeParse(item).success) notFound();
   const row = await getDb().workRecord.findFirst({ where: { ...scope(member, kind), id: item } });
   if (!row) notFound();
+  if (operation === "edit" && kind === "quotes" && ["accepted", "cancelled"].includes(row.status)) {
+    if (!can(member, "customers.view")) redirect("/403");
+    return <Editor {...view} copy={row} direct />;
+  }
   if (operation === "edit") return <Editor {...view} row={row} />;
   if (operation === "preview" && printable(row))
     return <Document member={member} row={row} preview />;

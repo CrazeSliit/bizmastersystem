@@ -2,7 +2,8 @@ import { dashboardTasks, TaskPanel } from "./dashboard-tasks";
 import { DirectBusinessCard } from "./direct-card";
 import { CollectionProgress } from "./collection-progress";
 import { Breakdown, InvoiceSplit } from "./finance";
-import { targetProgress } from "@/lib/performance";
+import { salespersonProgress, targetProgress } from "@/lib/performance";
+import { SalesProgress } from "./sales-progress";
 import { StatusRing } from "./charts";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -312,9 +313,10 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
   const personal = isSalesperson(member) ? personalFilters(member, params) : undefined;
   const ownerId = personal ? member.id : undefined;
   const taskCategory = personal?.section ? scheduledSection(personal.section) : {};
-  const [cards, directSales] = await Promise.all([
+  const [cards, directSales, progress] = await Promise.all([
     metrics(member, filters.period, filters.range, "dashboard"),
     personal ? directSaleCounts(member, filters.range.window, ownerId) : null,
+    personal ? salespersonProgress(db, member, filters.range, params.target) : null,
   ]);
   const statuses = await Promise.all(
     (personal ? [...personal.charts.map((c) => c.kind), "leads"] : ["quotes", "orders"])
@@ -445,8 +447,11 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
           personal={personal}
           showTasks={can(member, "followups.view")}
           showLeads={can(member, "leads.view")}
-        />
+        >
+          {progress?.target && <input type="hidden" name="target" value={progress.target.id} />}
+        </DashboardFilters>
       )}
+      {progress && <SalesProgress progress={progress} params={params} />}
       <div className="stats dashboard-stats">
         {cards.map((card) => {
           const Icon = metricIcons.get(card.name) ?? Target;

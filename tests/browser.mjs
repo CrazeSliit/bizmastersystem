@@ -577,6 +577,11 @@ try {
   const sheet = page.getByRole("article", { name: "Quotation" });
   await sheet.getByText(quote.number, { exact: true }).waitFor();
   await checkStationery();
+  const companyHeading = sheet.getByRole("heading", {name:"About BIZmaster Solutions"});
+  await companyHeading.waitFor();
+  assert.equal(await sheet.getByRole("link", {name:"bizmastersolutions.lk"}).getAttribute("href"),
+    "https://bizmastersolutions.lk/");
+  await sheet.getByText(/business development company based in Sri Lanka/).waitFor();
   assert.deepEqual(await sheet.locator("th").allTextContents(), ["Description","Amount (LKR)"]);
   assert.equal(await sheet.getByRole("columnheader", { name: "Discount" }).count(), 0);
   for (const width of [1400, 360]) {
@@ -589,7 +594,7 @@ try {
         return (
           page.height >= (page.width * 297) / 210 - 1 &&
           page.bottom - footer.bottom < 25 &&
-          footer.top >= el.querySelector("table").getBoundingClientRect().bottom
+          footer.top >= el.querySelector("section:last-child").getBoundingClientRect().bottom
         );
       }),
     );
@@ -597,6 +602,7 @@ try {
   }
   await page.setViewportSize({ width: 1400, height: 920 });
   await page.emulateMedia({ media: "print" });
+  assert(await companyHeading.isVisible());
   assert.equal(await page.getByText("Print or save PDF").isVisible(), false);
   assert.equal(await sheet.locator("th").first().evaluate(el => getComputedStyle(el).backgroundColor), "rgb(80, 36, 124)");
   const pdf = await page.pdf({
@@ -620,6 +626,7 @@ try {
   });
   await page.goto(origin + "/invoices/" + issued.id + "/preview");
   await checkBrand(".letterhead", "Picture2.png");
+  assert.equal(await page.locator("article:visible").getByText("About BIZmaster Solutions").count(), 0);
   const letterhead = page.locator(".letterhead");
   assert(await letterhead.evaluate((image) => image.clientWidth === image.parentElement.clientWidth));
   await page.emulateMedia({ media: "print", colorScheme: "dark" });
@@ -1080,21 +1087,29 @@ try {
   const shortcuts = page.getByRole("navigation", { name: "Sales Activities" });
   await shortcuts.waitFor();
   const openFollowupsHeading = page.getByRole("heading", { name: "Open follow-ups", exact: true });
-  for (const width of [360, 1400]) {
+  for (const width of [360, 768, 1400]) {
     await page.setViewportSize({ width, height: 920 });
     const heading = await openFollowupsHeading.evaluate(element => ({
       size: parseFloat(getComputedStyle(element).fontSize),
       right: element.getBoundingClientRect().right,
     }));
-    assert(heading.size >= (width === 360 ? 22 : 24));
+    assert(heading.size >= (width === 1400 ? 24 : 22));
     assert(heading.right <= width);
     const charts = await page.getByRole("region", { name: "Follow-up charts" }).boundingBox();
     const buttons = await shortcuts.boundingBox();
     const followups = await openFollowupsHeading.boundingBox();
     assert(charts.y + charts.height <= buttons.y);
     assert(buttons.y + buttons.height <= followups.y);
-    if (process.env.VISUAL_CHECK)
+    const shortcutRows = await shortcuts.getByRole("link").evaluateAll(links => links.map(link => {
+      const { top, height, right } = link.getBoundingClientRect();
+      return { top, height, right, fits: link.scrollWidth <= link.clientWidth };
+    }));
+    assert(shortcutRows.every(link => link.height >= 60 && link.right <= width && link.fits));
+    assert.equal(new Set(shortcutRows.map(link => link.top)).size, width === 360 ? 3 : 1);
+    if (process.env.VISUAL_CHECK) {
+      await shortcuts.screenshot({ path: ".next/activity-shortcuts-" + width + ".png" });
       await openFollowupsHeading.locator("..").screenshot({ path: ".next/open-followups-" + width + ".png" });
+    }
   }
   assert.deepEqual(await categories.getByRole("link").evaluateAll(links =>
     links.map(link => [link.querySelector("span").textContent, link.getAttribute("href")])), [
@@ -1147,6 +1162,9 @@ try {
   await page.goto(origin + "/dashboard");
   await page.locator("main h1").first().waitFor();
   const dashboardSelect = name => page.getByRole("combobox",{name,exact:true});
+  const myProgress = page.getByRole("region", {name:"My progress"});
+  await myProgress.getByText("No target assigned for this period.").waitFor();
+  assert.equal(await myProgress.getByText("Not set").count(), 2);
   assert.equal(await dashboardSelect("Prospect status").count(), 1, await page.locator("main").innerText());
   await dashboardSelect("Prospect status").selectOption("converted");
   await dashboardSelect("Quotation status").selectOption("sent");
@@ -1225,6 +1243,53 @@ try {
         invoiceId:invoice.id, paymentId:payment.id, action:"posted", amount },
     });
   }
+  const targetMonth = Temporal.Now.plainDateISO("Asia/Colombo").with({day:1});
+  const nextMonth = targetMonth.add({months:1}).toString();
+  const paymentTarget = {
+    ...priorSale, ownerId:testUser.id, kind:"targets", amount:"60000",
+    title:"Monthly collections", number:"TG-PERSONAL", status:"published",
+    dueAt:new Date(nextMonth+"T00:00:00+05:30"),
+    fields:{metric:"payments", start:targetMonth.toString(), due:nextMonth, amount:"60000", goal:"90000"},
+  };
+  const publishedTarget = await db.workRecord.create({data:paymentTarget});
+  await db.workRecord.create({
+    data:{...paymentTarget, number:"TG-DRAFT", status:"draft", title:"Unpublished"},
+  });
+  const privateTarget = await db.workRecord.create({
+    data:{...paymentTarget, number:"TG-PRIVATE", ownerId:priorSale.ownerId, title:"Other seller"},
+  });
+  await page.goto(origin+"/dashboard?period=month&target="+privateTarget.id);
+  await myProgress.getByText(/Monthly collections/).waitFor();
+  assert.deepEqual(await myProgress.locator("strong").allTextContents(),
+    ["LKR 60,000.00", "LKR 75,000.00", "LKR 90,000.00"]);
+  await myProgress.getByText("LKR 15,000.00 to go").waitFor();
+  await myProgress.getByText("125.00% of target").waitFor();
+  assert.equal(await myProgress.getByRole("progressbar").getAttribute("aria-valuenow"), "100");
+  assert.equal(await myProgress.getByRole("combobox").count(), 0);
+  const savedTarget = await db.workRecord.create({
+    data:{...paymentTarget, number:"TG-FINAL", title:"Past target", status:"locked",
+      dueAt:new Date("2024-01-01T00:00:00+05:30"), amount:"100000",
+      fields:{metric:"orders", start:"2023-12-01", due:"2024-01-01", amount:"100000",
+        actual:"85000", attainment:"85.00%"}},
+  });
+  const targetPeriod = "period=custom&from=2023-12-01&to="+targetMonth.toString();
+  await page.goto(origin+"/dashboard?"+targetPeriod+"&target="+publishedTarget.id);
+  await myProgress.waitFor();
+  assert.equal(await myProgress.locator("option").count(), 2, await myProgress.innerText());
+  for (const width of [1400, 360]) {
+    await page.setViewportSize({width,height:920});
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    if (process.env.VISUAL_CHECK) await myProgress.screenshot({path:".next/target-"+width+".png"});
+  }
+  await myProgress.getByRole("combobox").selectOption(savedTarget.id);
+  await myProgress.getByRole("button",{name:"View",exact:true}).click();
+  await page.waitForURL(url=>url.searchParams.get("target")===savedTarget.id);
+  assert.equal(new URL(page.url()).searchParams.get("from"), "2023-12-01");
+  await myProgress.getByText(/Final/).waitFor();
+  assert.deepEqual(await myProgress.locator("strong").allTextContents(),
+    ["LKR 100,000.00", "LKR 85,000.00", "Not set"]);
+  await page.setViewportSize({width:1400,height:920});
+  console.log("Salesperson progress, payment attribution, target selection, privacy and locked totals passed");
   for (const order of [sold, oldOrder]) {
     const project = await db.workRecord.create({
       data:{...priorSale, kind:"projects", status:"closed", title:"Delivered",
@@ -1703,6 +1768,37 @@ try {
   assert.equal(linkedQuote.customerId,buyerId);
   assert.equal(linkedQuote.fields.due, defaultValidity);
   assert.equal(linkedQuote.fields.terms, defaultTerms);
+  await page.getByRole("link",{name:"Edit quote",exact:true}).click();
+  await page.waitForURL(origin+"/quotes/"+linkedQuote.id+"/edit");
+  const editForm = page.locator("form:visible").filter({has:page.locator('input[name="unitPrice"]')});
+  const unitPrice = editForm.getByLabel("Unit price (LKR)",{exact:true});
+  assert.equal(await unitPrice.inputValue(),"1200");
+  await unitPrice.fill("855.25");
+  await editForm.locator('input[name="quantity"]').fill("2");
+  await editForm.locator('input[name="lineDiscount"]').fill("10");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.waitForURL(url => url.pathname === "/quotes/"+linkedQuote.id);
+  const revised = await db.workRecord.findUniqueOrThrow({where:{id:linkedQuote.id},include:{lines:true}});
+  assert.equal(revised.lines[0].price.toString(),"855.25");
+  assert.equal(revised.amount.toFixed(2),"1700.50");
+  const originalQuote = await db.workRecord.findFirstOrThrow({
+    where:{kind:"quotes",customerId:buyerId,status:"accepted",title:"Direct service"},
+  });
+  await page.goto(origin+"/quotes/"+originalQuote.id);
+  await page.getByRole("link",{name:"Edit as new quote"}).click();
+  await page.waitForURL(origin+"/quotes/"+originalQuote.id+"/edit");
+  assert.equal(await editForm.locator('select[name="customerId"]').inputValue(),buyerId);
+  assert.equal(await unitPrice.inputValue(),"1200");
+  await unitPrice.fill("915");
+  await page.getByRole("button",{name:"Save new quote"}).click();
+  await page.waitForURL(url => /^\/quotes\/[a-f0-9-]+$/.test(url.pathname));
+  const copied = await db.workRecord.findUniqueOrThrow({where:{id:new URL(page.url()).pathname.split("/").pop()}});
+  assert.notEqual(copied.id,originalQuote.id);
+  assert.equal(copied.status,"draft");
+  assert.equal(copied.amount.toString(),"915");
+  assert.equal(copied.customerId,buyerId);
+  assert.deepEqual(await db.workRecord.findUniqueOrThrow({where:{id:originalQuote.id}}),originalQuote);
+  console.log("Quote unit prices, edit totals and accepted quote copies passed");
   console.log("Quote related record search, permissions, preselection and saving passed");
   const quoteTemplate = await db.workRecord.create({
     data: { ...priorSale, kind: "templates", status: "published", number: "TPL-QUOTE-01",

@@ -426,6 +426,7 @@ export const modules: Record<string, Module> = {
       field("start", "Start", "date", true),
       field("due", "End (exclusive)", "date", true),
       field("amount", "Target (LKR)", "number", true),
+      field("goal", "Goal (LKR)", "number"),
     ],
     states: { draft: ["published", "cancelled"], published: ["locked"] },
   },
@@ -460,6 +461,7 @@ export const editable = (kind: string, status: string) =>
     ({
       prospects: ["new", "contacted"],
       leads: ["qualified", "discovery", "proposal", "negotiation"],
+      quotes: ["draft", "sent", "pending_approval", "approved", "rejected"],
       customers: ["active"],
       activities: ["completed"],
       followups: ["open", "in_progress"],

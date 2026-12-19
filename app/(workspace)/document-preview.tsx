@@ -181,6 +181,22 @@ export function DocumentPreview({
           </section>
         )}
         <p className={styles.thanks}>Thank you for your business.</p>
+        {row.kind === "quotes" && (
+          <section className={styles.company}>
+            <div>
+              <h2>About BIZmaster Solutions</h2>
+              <a href="https://bizmastersolutions.lk/" target="_blank" rel="noopener noreferrer">
+                bizmastersolutions.lk
+              </a>
+            </div>
+            <p>
+              BIZmaster Solutions is a business development company based in Sri Lanka. We help clients
+              build their brands, develop sales strategies and automate routine tasks with AI and
+              software. We also provide financial and legal guidance and connect businesses with
+              potential investors.
+            </p>
+          </section>
+        )}
       </PrintSheet>
     </div>
   );

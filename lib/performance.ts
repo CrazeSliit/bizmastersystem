@@ -1,7 +1,7 @@
 ﻿import type { Tx } from "./identity.ts";
 import type { WorkRecord } from "./generated/prisma/client.ts";
 import { localTime, type Values } from "./records.ts";
-import { orgAccess, type Member } from "./permissions.ts";
+import { can, isSalesperson, orgAccess, type Member } from "./permissions.ts";
 import { Amount } from "./pricing.ts";
 
 // The same accounting window and seller attribution are used live and when locking.
@@ -14,23 +14,43 @@ export async function targetProgress(tx: Tx, member: Member, row: WorkRecord) {
     !orgAccess(member, f.metric + ".view")
   )
     return { actual: f.actual, attainment: f.attainment };
+  return measureTarget(tx, member, row);
+}
+
+type Target = Pick<WorkRecord, "organizationId" | "ownerId" | "fields" | "dueAt" | "amount">;
+
+async function measureTarget(tx: Tx, member: Member, row: Target) {
+  const f = row.fields as Values;
   const { organizationId, ownerId } = row;
   const effectiveAt = { gte: localTime(f.start, member.organization.timezone), lt: row.dueAt! };
-  let actual: string;
-  if (f.metric === "payments") {
+  const actual = await metricAmount(tx, organizationId, ownerId, f.metric, effectiveAt);
+  const attainment = row.amount?.gt(0)
+    ? new Amount(actual).div(row.amount.toString()).mul(100).toFixed(2) + "%"
+    : "N/A";
+  return { actual, attainment };
+}
+
+async function metricAmount(
+  tx: Tx,
+  organizationId: string,
+  ownerId: string,
+  metric: string,
+  effectiveAt: { gte: Date; lt: Date },
+) {
+  if (metric === "payments") {
     const result = await tx.allocationEvent.aggregate({
       where: { organizationId, invoice: { source: { organizationId, ownerId } }, effectiveAt },
       _sum: { amount: true },
     });
-    actual = result._sum.amount?.toString() ?? "0";
+    return result._sum.amount?.toString() ?? "0";
   } else {
-    const order = f.metric === "orders";
+    const order = metric === "orders";
     const result = await tx.documentLine.aggregate({
       where: {
         organizationId,
         document: {
           organizationId,
-          kind: f.metric,
+          kind: metric,
           effectiveAt,
           ...(order
             ? { ownerId, status: { in: ["confirmed", "completed", "handed_over"] } }
@@ -39,12 +59,49 @@ export async function targetProgress(tx: Tx, member: Member, row: WorkRecord) {
       },
       _sum: { net: true },
     });
-    actual = result._sum.net?.toString() ?? "0";
+    return result._sum.net?.toString() ?? "0";
   }
-  const attainment = row.amount?.gt(0)
-    ? new Amount(actual).div(row.amount.toString()).mul(100).toFixed(2) + "%"
-    : "N/A";
-  return { actual, attainment };
+}
+
+// A seller can see their own totals without general access to target or finance records.
+export async function salespersonProgress(
+  tx: Tx,
+  member: Member,
+  range: { end: string; window: { gte: Date; lt: Date } },
+  targetId?: string,
+) {
+  if (!isSalesperson(member) || !can(member, "orders.view")) return null;
+  const targets = await tx.workRecord.findMany({
+    where: {
+      organizationId: member.organizationId,
+      ownerId: member.id,
+      kind: "targets",
+      status: { in: ["published", "locked"] },
+      dueAt: { gt: range.window.gte },
+      fields: { path: ["start"], lte: range.end },
+    },
+    select: {
+      id: true, title: true, number: true, status: true, fields: true,
+      organizationId: true, ownerId: true, amount: true, dueAt: true,
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
+  const target = targets.find((row) => row.id === targetId) ?? targets[0];
+  if (!target) {
+    const actual = await metricAmount(tx, member.organizationId, member.id, "orders", range.window);
+    return { targets, target: null, actual };
+  }
+  const fields = target.fields as Values;
+  const { actual, attainment } = target.status === "locked"
+    ? fields
+    : await measureTarget(tx, member, target);
+  const remaining = (amount?: string) =>
+    amount && actual ? Amount.max(0, new Amount(amount).minus(actual)).toFixed(2) : undefined;
+  return {
+    targets, target, actual, attainment, fields,
+    targetGap: remaining(target.amount?.toString()),
+    goalGap: remaining(fields.goal),
+  };
 }
 
 type SellerCollections = {

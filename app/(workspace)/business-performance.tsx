@@ -1,6 +1,19 @@
 ﻿import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Activity, ChartNoAxesCombined, ArrowLeft, Wallet, Clock3, CircleCheck } from "lucide-react";
+import {
+  Activity,
+  ArrowLeft,
+  ChartNoAxesCombined,
+  ChevronRight,
+  CircleCheck,
+  Clock3,
+  ContactRound,
+  FileCheck2,
+  FileText,
+  Handshake,
+  ListChecks,
+  Wallet,
+} from "lucide-react";
 import { can, type Member } from "@/lib/access";
 import { isSalesperson } from "@/lib/permissions";
 import { modules, recordLabel, recordPath, displayStage } from "@/lib/modules";
@@ -30,8 +43,16 @@ import { businessQuery, dashboardFilters, personalFilters } from "./dashboard-fi
 import { PeriodFields } from "./period-fields";
 import { StatusRing } from "./charts";
 import { ProspectPie, prospectSourceFilters } from "./prospect-sources";
+import styles from "./business-performance.module.css";
 
 const home = "/dashboard/business-performance";
+const activityShortcuts = {
+  prospects: ContactRound,
+  leads: Handshake,
+  quotes: FileText,
+  orders: FileCheck2,
+  followups: ListChecks,
+};
 
 function billingCycle(months: number) {
   if (months === 1) return "Monthly";
@@ -158,14 +179,9 @@ export async function BusinessPerformance({
     </>
   );
   if (activity) {
-    const kinds = [
-      "prospects",
-      "leads",
-      "quotes",
-      "orders",
-      "followups",
-      "activities",
-    ].filter((kind) => can(member, kind + ".view"));
+    const kinds = [...Object.keys(activityShortcuts), "activities"].filter((kind) =>
+      can(member, kind + ".view"),
+    );
     const sourceFilters = prospectSourceFilters({
       ...scope(member, "prospects"),
       status: { not: "converted" },
@@ -333,12 +349,14 @@ export async function BusinessPerformance({
             </Card>
           </div>
         )}
-        <nav className="panel stats" aria-label="Sales Activities">
-          {["prospects", "leads", "quotes", "orders", "followups"]
-            .filter((kind) => can(member, kind + ".view"))
-            .map((kind) => (
-              <Link className="secondary" key={kind} href={activityPath(kind)}>
+        <nav className={styles.shortcuts} aria-label="Sales Activities">
+          {Object.entries(activityShortcuts)
+            .filter(([kind]) => kinds.includes(kind))
+            .map(([kind, Icon]) => (
+              <Link key={kind} data-kind={kind} href={activityPath(kind)}>
+                <Icon className={styles.icon} aria-hidden="true" />
                 {recordLabel(kind, !admin)}
+                <ChevronRight className={styles.arrow} aria-hidden="true" />
               </Link>
             ))}
         </nav>

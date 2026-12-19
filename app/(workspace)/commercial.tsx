@@ -200,7 +200,7 @@ export async function ExtraFields({
           discount: String(l.discount),
           mode: "fixed",
         }))}
-        customPrice={kind === "price-lists"}
+        kind={kind}
       />
     );
   }
@@ -228,13 +228,19 @@ export async function ExtraFields({
       where: { organizationId: member.organizationId, status: "active" },
     });
     return (
-      <Field
-        name="ownerId"
-        label="Employee"
-        required
-        options={staff.map((u) => [u.id, u.displayName])}
-        value={row?.ownerId ?? member.id}
-      />
+      <>
+        <Field
+          name="ownerId"
+          label="Employee"
+          required
+          options={staff.map((u) => [u.id, u.displayName])}
+          value={row?.ownerId ?? member.id}
+        />
+        <p>
+          The optional goal uses the same metric and dates as the target.
+          Publish the target to show both amounts on the salesperson’s dashboard.
+        </p>
+      </>
     );
   }
   return null;

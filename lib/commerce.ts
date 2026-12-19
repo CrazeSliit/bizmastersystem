@@ -74,11 +74,11 @@ async function buildLines(ctx: Context, form: FormData, fields: Values, kind: st
     const line = bundle?.lines[index];
     const quantity = line?.quantity.toString() ?? string(form.getAll("quantity")[index]);
     const list = prices?.get(id);
-    if (list) sources.add(list.number);
-    const price =
-      kind === "price-lists"
-        ? string(form.getAll("unitPrice")[index])
-        : (line?.price.toString() ?? list?.price ?? toMoney(product).toString());
+    const custom = string(form.getAll("unitPrice")[index]).trim();
+    const price = line?.price.toString() ?? (kind === "price-lists" || (kind === "quotes" && custom)
+      ? custom
+      : list?.price ?? toMoney(product).toString());
+    if (list && decimal(price).eq(list.price)) sources.add(list.number);
     const discount = line?.discount.toString() || string(form.getAll("lineDiscount")[index]) || "0";
     if (kind === "price-lists")
       check(
@@ -381,6 +381,7 @@ async function save(ctx: Context, form: FormData, input: Values) {
   }
   if (kind === "targets") {
     checkedMoney(f.amount);
+    if (f.goal) checkedMoney(f.goal);
     if (input.ownerId) {
       check(
         input.ownerId === member.id || orgAccess(member, "targets.create"),
@@ -408,7 +409,9 @@ async function save(ctx: Context, form: FormData, input: Values) {
     amount = total(eligible.map((e) => toMoney(e).toString())).toFixed(2);
   }
   const code = kind === "products" ? (row?.code ?? null) : f.code || null;
-  const values = { title, fields: f, dueAt, amount, code };
+  const values = { title, fields: f, dueAt, amount, code,
+    ...(kind === "quotes" && row ? { status: "draft", effectiveAt: null } : {}),
+  };
   const saved = row
     ? await update(ctx, row, values)
     : await create(ctx, { kind, ...values, customerId, sourceId: source?.id, ownerId });

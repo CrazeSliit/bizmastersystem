@@ -13,16 +13,18 @@ type Item = {
 export function ItemGrid({
   products,
   initial,
-  customPrice,
+  kind,
   packages,
   packageId,
 }: {
   products: { id: string; label: string; price: string; tax: string }[];
   initial: Item[];
-  customPrice: boolean;
+  kind: string;
   packages: { id: string; label: string; price: string }[];
   packageId?: string;
 }) {
+  const priceList = kind === "price-lists";
+  const customPrice = priceList || kind === "quotes";
   const [selected, selectPackage] = useState(packageId ?? "");
   function blank(id: string) {
     return { id, product: "", quantity: "1", discount: "0", mode: "fixed", price: "" };
@@ -50,6 +52,9 @@ export function ItemGrid({
   return (
     <section className="stack">
       <h2>Items</h2>
+      {kind === "quotes" && !selected && (
+        <small>Adjust the unit price for this quote. The catalog price stays the same.</small>
+      )}
       {(packages.length > 0 || selected) && (
         <label>
           Published package
@@ -75,7 +80,13 @@ export function ItemGrid({
                   required
                   name="product"
                   value={r.product}
-                  onChange={(e) => change(r.id, { product: e.target.value })}
+                  onChange={(e) => {
+                    const product = e.target.value;
+                    change(r.id, {
+                      product,
+                      price: kind === "quotes" ? products.find(p => p.id === product)?.price ?? "" : r.price,
+                    });
+                  }}
                 >
                   <option value="">Choose product</option>
                   {products.map((p) => (
@@ -87,7 +98,7 @@ export function ItemGrid({
               </label>
               {customPrice && (
                 <label>
-                  Price
+                  {priceList ? "Price" : "Unit price (LKR)"}
                   <input
                     required
                     type="number"
@@ -99,7 +110,7 @@ export function ItemGrid({
                   />
                 </label>
               )}
-              {customPrice ? (
+              {priceList ? (
                 <>
                   <input type="hidden" name="quantity" value="1" />
                   <input type="hidden" name="lineDiscount" value="0" />

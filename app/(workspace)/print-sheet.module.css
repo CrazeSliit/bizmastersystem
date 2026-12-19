@@ -75,7 +75,8 @@
   color: inherit;
 }
 .intro h2,
-.terms h2 {
+.terms h2,
+.company h2 {
   font-size: inherit;
   color: var(--purple);
   letter-spacing: 0;
@@ -160,6 +161,29 @@
 }
 .terms + .thanks {
   margin-top: 22px;
+}
+.company {
+  margin: 32px 2px 0;
+  padding-top: 14px;
+  border-top: 1px solid #d8d4e4;
+  break-inside: avoid;
+}
+.company > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0 16px;
+}
+.company a {
+  color: var(--purple);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.company p {
+  margin-top: 4px;
+  color: #393344;
+  font-size: 13px;
 }
 .footer > div {
   display: flex;

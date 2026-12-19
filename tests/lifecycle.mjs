@@ -7,11 +7,11 @@ import { serial } from "../lib/transaction.ts";
 import { runNext } from "../lib/jobs.ts";
 import { collaborate, imageData } from "../lib/collaboration.ts";
 import { adminWrite } from "../lib/admin.ts";
-import { scope } from "../lib/records.ts";
+import { scope, localTime } from "../lib/records.ts";
 import { Temporal } from "@js-temporal/polyfill";
 import { activeMember } from "../lib/member.ts";
 import { orgAccess, can } from "../lib/permissions.ts";
-import { sellerCollections, targetProgress } from "../lib/performance.ts";
+import { sellerCollections, salespersonProgress, targetProgress } from "../lib/performance.ts";
 import { stageSuggestions, followupSections, scheduledSection } from "../lib/followups.ts";
 
 export async function lifecycle(db) {
@@ -435,10 +435,28 @@ export async function lifecycle(db) {
   assert.deepEqual(await sellerCollections(db, salesperson), []);
   const liveTarget = await move(await save("targets", {
     metric: "payments", start: today.toString(), due, ownerId: salesperson.id, amount: "10000",
+    goal: "12000.50",
   }), "published");
   const progress = await targetProgress(db, administrator, liveTarget);
   assert.equal(Number(progress.actual), Number(collections.collected));
   assert.equal(progress.attainment, (Number(collections.collected) / 100).toFixed(2) + "%");
+  const zone = salesperson.organization.timezone;
+  const targetRange = {
+    end: today.toString(),
+    window: {
+      gte: localTime(today.toString(), zone),
+      lt: localTime(today.add({ days: 1 }).toString(), zone),
+    },
+  };
+  const ownProgress = await salespersonProgress(db, salesperson, targetRange);
+  assert.equal(ownProgress.target.id, liveTarget.id);
+  assert.equal(ownProgress.actual, progress.actual);
+  assert.equal(ownProgress.attainment, progress.attainment);
+  assert.equal(ownProgress.goalGap, Math.max(0, 12000.50 - Number(progress.actual)).toFixed(2));
+  assert.equal(await salespersonProgress(db, administrator, targetRange), null);
+  assert.equal((await salespersonProgress(db, salesperson, {
+    end: due, window: { gte: liveTarget.dueAt, lt: localTime(today.add({ days: 11 }).toString(), zone) },
+  })).target, null);
   await assert.rejects(move(delivery, "advance_received", receipt, salesperson));
   const linked = (kind) => db.workRecord.findFirstOrThrow({ where: { kind, sourceId: delivery.id } });
   const bill = await linked("invoices");
@@ -638,6 +656,8 @@ export async function lifecycle(db) {
     ownerId: seller.id,
   };
   await assert.rejects(save("targets", { ...period, amount: "0" }), /positive/);
+  await assert.rejects(save("targets", { ...period, amount: "100", goal: "0" }), /positive/);
+  await assert.rejects(save("targets", { ...period, amount: "100", goal: "100.001" }), /decimal/);
   const target = await move(
     await move(await save("targets", { ...period, amount: "2000" }), "published"),
     "locked",

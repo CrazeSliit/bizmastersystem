@@ -138,7 +138,8 @@ export function mutationForm(
     if ((key === "expectedVersion" && id) || (key === "stage" && action === "move-stage")) continue;
     if (key === "items" && ["quotes", "packages", "price-lists"].includes(kind) && !action) {
       for (const entry of z.array(item).min(1).max(100).parse(v)) {
-        if (kind !== "price-lists" && entry.unitPrice !== undefined) return null;
+        if (kind === "packages" && entry.unitPrice !== undefined) return null;
+        if (kind === "quotes" && entry.unitPrice === undefined) form.append("unitPrice", "");
         for (const [k, s] of Object.entries(entry)) form.append(k, s);
       }
     } else if (key === "commissions" && kind === "payouts") {
