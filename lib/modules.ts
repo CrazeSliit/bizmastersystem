@@ -33,7 +33,7 @@ const phone = field("phone", "Phone", "tel");
 const email = field("email", "Email", "email");
 const notes = field("notes", "Notes", "textarea");
 export const prospectTitles = [
-  "Mr.", "Mrs.", "Miss", "Ms.", "Dr.", "Prof.", "Rev.", "Ven.", "Hon.",
+  "Mr.", "Mrs.", "Miss", "Ms.", "Dr.", "Prof.", "Rev." , "Ven.", "Hon.",
 ];
 
 export function prospectName(title: string, salutation?: string) {
