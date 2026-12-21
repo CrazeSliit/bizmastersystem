@@ -1464,8 +1464,17 @@ try {
   assert.equal(await subscriptionSection.count(), 1);
   assert.equal(new URL(page.url()).searchParams.get("from"), "2024-02-28");
   const sourceChart = page.getByRole("region", { name: "Prospects by source" });
-  await sourceChart.getByText("No prospects from these sources").waitFor();
-  assert.deepEqual(await sourceChart.locator("strong").allTextContents(), ["0", "0", "0"]);
+  const lifetimeProspects = await db.workRecord.count({
+    where: { organizationId: testUser.organizationId, kind: "prospects", ownerId: testUser.id },
+  });
+  assert(lifetimeProspects > 0);
+  assert.equal(await sourceChart.locator(".prospect-total").textContent(),
+    "All-time total " + lifetimeProspects.toLocaleString("en"));
+  assert.equal(await sourceChart.locator(".prospect-center b").textContent(),
+    lifetimeProspects.toLocaleString("en"));
+  const slices = await sourceChart.locator(".prospect-legend strong").allTextContents();
+  assert.equal(slices.length, 4);
+  assert.equal(slices.reduce((sum, value) => sum + Number(value), 0), lifetimeProspects);
   assert.deepEqual(await directFigures(), ["0","LKR 0.00","LKR 0.00","LKR 0.00"]);
   await followupCharts.getByText("No follow-ups created in this period.").waitFor();
   await activityBars.getByRole("link",{name:"Activities"}).click();
@@ -1495,6 +1504,7 @@ try {
   const sourceNav = page.getByRole("navigation", {name:"Prospect sources"});
   await sourceNav.waitFor();
   assert.deepEqual(await sourceNav.locator("strong").allTextContents(), ["4", "1", "1", "1", "0"]);
+  assert.equal(await sourceChart.locator(".prospect-total").textContent(), "Total 3");
   assert.deepEqual(await sourceChart.locator("strong").allTextContents(), ["1", "1", "1"]);
   assert.equal(await sourceChart.getByText("33.3%", { exact:true }).count(), 3);
   for (const name of sourceNames) {

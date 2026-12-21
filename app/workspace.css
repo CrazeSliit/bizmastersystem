@@ -852,11 +852,43 @@ table:has(.prospect-age[data-time="Elapsed"]) th:last-child,
   align-items: center;
   gap: clamp(20px, 4vw, 64px);
 }
+.prospect-total {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--pale);
+  color: var(--action);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.prospect-total b {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
 .prospect-disc {
+  display: grid;
+  place-items: center;
+  container-type: inline-size;
   width: 154px;
   aspect-ratio: 1;
   border-radius: 50%;
   justify-self: center;
+}
+.prospect-center {
+  display: grid;
+  place-content: center;
+  width: 74%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--panel);
+  text-align: center;
+  line-height: 1.3;
+}
+.prospect-center b {
+  font-size: clamp(14px, 16cqi, 24px);
+  letter-spacing: -0.04em;
 }
 .prospect-legend { font-variant-numeric: tabular-nums; }
 .prospect-legend > div {

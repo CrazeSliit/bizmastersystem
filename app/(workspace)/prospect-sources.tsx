@@ -14,11 +14,16 @@ export function prospectSourceFilters(where: Prisma.WorkRecordWhereInput) {
   }));
 }
 
-export function ProspectPie({ counts }: { counts: number[] }) {
-  const total = counts.reduce((sum, count) => sum + count, 0);
-  const slices = sources.map(({ key, color, name }, index) => {
-    const count = counts[index];
-    const before = counts.slice(0, index).reduce((sum, n) => sum + n, 0);
+export function ProspectPie({ counts, lifetimeTotal }: { counts: number[]; lifetimeTotal?: number }) {
+  const known = counts.reduce((sum, count) => sum + count, 0);
+  const total = lifetimeTotal ?? known;
+  const categories = sources.map((source, index) => ({ ...source, count: counts[index] }));
+  const breakdown = lifetimeTotal === undefined ? categories : [
+    ...categories,
+    { key: "other", name: "Other", color: "#e49334", count: total - known },
+  ];
+  const slices = breakdown.map(({ key, color, name, count }, index) => {
+    const before = breakdown.slice(0, index).reduce((sum, item) => sum + item.count, 0);
     const percent = (n: number) => (total ? (100 * n) / total : 0);
     return {
       key,
@@ -34,9 +39,17 @@ export function ProspectPie({ counts }: { counts: number[] }) {
   return (
     <section className="panel prospect-pie" aria-label="Prospects by source">
       <div>
-        <h2>Prospects by source</h2>
+        <div className="between">
+          <h2>Prospects by source</h2>
+          <span className="prospect-total">
+            {lifetimeTotal === undefined ? "Total" : "All-time total"}{" "}
+            <b>{total.toLocaleString("en")}</b>
+          </span>
+        </div>
         <small>
-          {total
+          {lifetimeTotal !== undefined
+            ? "All dates and sources, including converted prospects. Other includes missing sources."
+            : total
             ? "Share of prospects across these three sources"
             : "No prospects from these sources"}
         </small>
@@ -49,7 +62,14 @@ export function ProspectPie({ counts }: { counts: number[] }) {
             ? "conic-gradient(" + slices.map((s) => s.stop).join(",") + ")"
             : "var(--edge)",
         }}
-      />
+      >
+        {lifetimeTotal !== undefined && (
+          <div className="prospect-center">
+            <b>{total.toLocaleString("en")}</b>
+            <small>All time</small>
+          </div>
+        )}
+      </div>
       <div className="prospect-legend">
         {slices.map(({ key, name, color, count, share }) => (
           <div key={key}>

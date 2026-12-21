@@ -160,18 +160,14 @@ export async function BusinessPerformance({
   const kinds = [...Object.keys(activityShortcuts), "activities"].filter((kind) =>
     can(member, kind + ".view"),
   );
-  const sourceFilters = prospectSourceFilters({
-    ...scope(member, "prospects"),
-    status: { not: "converted" },
-    ownerId,
-    createdAt: range.window,
-  });
+  const allProspects = { ...scope(member, "prospects"), ownerId };
+  const sourceFilters = prospectSourceFilters(allProspects);
 
   const showFollowups = kinds.includes("followups");
   const directFilters = { ownerId, createdAt: range.window };
 
   const [
-    counts, sourceCounts, followupRows, openTabs, direct, directOrders, directSales,
+    counts, sourceSummary, followupRows, openTabs, direct, directOrders, directSales,
     cards, totals, sales, projects, projectCount, renewals, subscriptions,
   ] = await Promise.all([
     db.workRecord.groupBy({
@@ -186,11 +182,11 @@ export async function BusinessPerformance({
       orderBy: { status: "asc" },
     }),
 
-    Promise.all(
-      sourceFilters.map(({ filter }) =>
-        db.workRecord.count({ where: filter }),
-      ),
-    ),
+    // Read all counts from one snapshot so new prospects cannot skew the Other slice.
+    kinds.includes("prospects") ? db.$transaction([
+      db.workRecord.count({ where: allProspects }),
+      ...sourceFilters.map(({ filter }) => db.workRecord.count({ where: filter })),
+    ], { isolationLevel: "RepeatableRead" }) : null,
     Promise.all(
       (showFollowups ? followupSections : []).map(async (section) => ({
         label: section.label,
@@ -394,7 +390,9 @@ export async function BusinessPerformance({
                 />
               </Card>
             )}
-            {kinds.includes("prospects") && <ProspectPie counts={sourceCounts} />}
+            {sourceSummary && (
+              <ProspectPie counts={sourceSummary.slice(1)} lifetimeTotal={sourceSummary[0]} />
+            )}
             <div className="grid2">
               <Card title="Records created">
                 {directSales.total > 0 && (
