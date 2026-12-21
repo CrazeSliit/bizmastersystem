@@ -1,0 +1,228 @@
+.profile {
+  width: min(100%, 1080px);
+  margin-inline: auto;
+  container-type: inline-size;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(280px, 32%) minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+  margin-top: 22px;
+}
+.identity,
+.settings {
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: 0 4px 14px #21163808;
+  min-width: 0;
+}
+.identity {
+  text-align: center;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+.cover {
+  height: 130px;
+  background: #663697 url("/flight.webp") center 71% / cover;
+}
+.initials {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  margin: -44px auto 12px;
+  border: 5px solid var(--panel);
+  border-radius: 50%;
+  color: var(--action);
+  background: var(--pale);
+  font-size: 27px;
+  font-weight: 700;
+}
+.identity h2 {
+  font-size: 21px;
+  padding-inline: 16px;
+}
+.identity p {
+  padding: 2px 16px 14px;
+}
+.roles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 16px 22px;
+}
+.roles span {
+  padding: 5px 10px;
+  border-radius: 20px;
+  background: var(--pale);
+  color: var(--action);
+  font-size: 12px;
+  font-weight: 600;
+}
+.details {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 18px 12px;
+  margin-inline: 22px;
+  border-top: 1px solid var(--edge);
+  padding-block: 22px;
+  text-align: left;
+  font-weight: 550;
+}
+.details small {
+  display: block;
+  margin-bottom: 2px;
+  font-weight: 450;
+}
+.profile svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+}
+.details svg,
+.updates svg {
+  color: var(--sub);
+}
+.identity a,
+.settings h2,
+.updates,
+.themes button {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.identity a {
+  padding: 18px 22px;
+  border-top: 1px solid var(--edge);
+}
+.identity a:hover {
+  background: var(--pale);
+  text-decoration: none;
+}
+.identity a svg:last-child {
+  margin-left: auto;
+}
+.settings {
+  padding: clamp(18px, 3cqi, 32px);
+}
+.settings form {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+}
+.settings h2 svg {
+  color: var(--action);
+}
+.settings h2:not(:first-of-type),
+.settings form > :last-child {
+  border-top: 1px solid var(--edge);
+  padding-top: 22px;
+}
+.settings form > :last-child {
+  justify-content: flex-end;
+}
+.fields,
+.themes {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.settings legend {
+  font-size: 13px;
+  font-weight: 550;
+  margin-bottom: 8px;
+}
+.themes {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.themes button {
+  font-size: 13px;
+  font-weight: 550;
+  justify-content: center;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  min-height: 48px;
+  color: var(--sub);
+  cursor: pointer;
+}
+.themes button:focus-visible {
+  outline: 3px solid #af86d6;
+  outline-offset: 3px;
+}
+.themes button:hover,
+.themes button[aria-pressed="true"] {
+  background: var(--pale);
+  color: var(--action);
+  border-color: var(--action);
+}
+.updates {
+  cursor: pointer;
+  font-size: 14px;
+  padding-block: 6px;
+}
+.updates input[type="checkbox"] {
+  appearance: none;
+  width: 42px;
+  height: 24px;
+  background: var(--sub);
+  border: none;
+  padding: 3px;
+  border-radius: 20px;
+  margin-left: auto;
+  cursor: pointer;
+}
+.updates input::before {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  background: white;
+  border-radius: 50%;
+}
+.updates input[type="checkbox"]:checked {
+  background: var(--button);
+}
+.updates input:checked::before {
+  transform: translateX(18px);
+}
+@media (forced-colors: active) {
+  .updates input[type="checkbox"] {
+    appearance: auto;
+  }
+  .updates input::before {
+    display: none;
+  }
+  .themes button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+  }
+}
+@container (max-width: 740px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .cover {
+    height: 100px;
+  }
+  .details {
+    padding-block: 16px;
+    gap: 12px;
+  }
+}
+@container (max-width: 460px) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .themes button {
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 0;
+  }
+  .settings button {
+    width: 100%;
+  }
+}

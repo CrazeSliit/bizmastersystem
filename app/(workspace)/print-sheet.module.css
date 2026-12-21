@@ -228,6 +228,10 @@
     font-size: 1.55cqw;
     padding-block: 1.6cqw;
   }
+  /* The document preview already carries the letterhead watermark. */
+  :global(.work) > main:has(.sheet)::after {
+    content: none;
+  }
   .report,
   .report .body {
     display: contents;

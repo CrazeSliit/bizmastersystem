@@ -7,16 +7,6 @@ import { getDb } from "@/lib/db";
 import { InputError } from "@/lib/admin";
 import { DuplicateRecord } from "@/lib/records";
 import { writeRequest } from "@/lib/write";
-export async function saveTheme(theme: "light" | "dark") {
-  const member = await requireMember();
-  const form = new FormData();
-  form.set("request", crypto.randomUUID());
-  form.set("action", "profile.theme");
-  form.set("theme", theme);
-  await writeRequest(member, form);
-  revalidatePath("/", "layout");
-}
-
 export async function mutate(_previous: { error: string }, form: FormData) {
   const signedIn = await requireMember();
   const db = getDb();

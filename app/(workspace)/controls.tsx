@@ -6,26 +6,77 @@ import {
   useEffect,
   useRef,
   useState,
-  useTransition,
   type ReactNode,
 } from "react";
 import {
   PanelLeft,
   Search,
+  ArrowUpRight,
+  FileText,
   Menu,
   X,
   LogOut,
   Printer,
   LoaderCircle,
   Check,
-  Moon,
-  Sun,
 } from "lucide-react";
 import { post } from "../(auth)/form";
-import { mutate, saveTheme } from "./mutate";
+import { modules, recordPath } from "@/lib/modules";
+import { mutate } from "./mutate";
+
+type SearchMatch = { id: string; kind: string; title: string; number: string };
+
+function SearchMatches({ term }: { term: string }) {
+  const [matches, setMatches] = useState<SearchMatch[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q: term, pageSize: "5", sort: "updatedAt" });
+        const response = await fetch("/api/v1/search?" + params, { signal: controller.signal });
+        if (!response.ok) throw new Error();
+        const { data } = await response.json();
+        if (!controller.signal.aborted) setMatches(data);
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      }
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [term]);
+
+  return (
+    <div className="search-matches">
+      <p role="status">
+        {failed ? "Suggestions unavailable. Press Enter to search."
+          : !matches ? "Searching…"
+          : matches.length ? "Matching records" : "No matching records"}
+      </p>
+      {matches?.map((row) => (
+        <Link key={row.id} prefetch={false} href={recordPath(row.kind, row.id)}>
+          <FileText aria-hidden="true" />
+          <span>
+            <strong>{row.title}</strong>
+            <small>{modules[row.kind].singular} · {row.number}</small>
+          </span>
+          <ArrowUpRight aria-hidden="true" />
+        </Link>
+      ))}
+      {!!matches?.length && (
+        <Link prefetch={false} href={"/search?" + new URLSearchParams({ q: term })}>
+          View search results <ArrowUpRight aria-hidden="true" />
+        </Link>
+      )}
+    </div>
+  );
+}
 
 export function WorkspaceSearch({ query = "" }: { query?: string }) {
   const input = useRef<HTMLInputElement>(null);
+  const [term, setTerm] = useState("");
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
       if (
@@ -45,24 +96,44 @@ export function WorkspaceSearch({ query = "" }: { query?: string }) {
   }, []);
 
   return (
-    <form className="global-search" action="/search" role="search">
-      <Search size={17} aria-hidden="true" />
+    <form
+      className="global-search"
+      action="/search"
+      role="search"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setTerm("");
+      }}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          (event.target as HTMLElement).blur();
+        }
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        const links = Array.from(event.currentTarget.querySelectorAll("a"));
+        if (!links.length) return;
+        event.preventDefault();
+        const items: HTMLElement[] = [input.current!, ...links];
+        const index = items.indexOf(event.target as HTMLElement);
+        const next = index + (event.key === "ArrowDown" ? 1 : -1);
+        items[(next + items.length) % items.length].focus();
+      }}
+    >
+      <Search size={19} aria-hidden="true" />
       <input
         key={query}
         ref={input}
         type="search"
         name="q"
         minLength={2}
-        placeholder="Search workspace"
+        maxLength={100}
+        autoComplete="off"
+        placeholder="Search by name or record number"
         aria-label="Search workspace"
         aria-keyshortcuts="Control+k Meta+k"
         defaultValue={query}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.currentTarget.blur();
-          }
-        }}
+        onFocus={(event) => setTerm(event.currentTarget.value.trim())}
+        onChange={(event) => setTerm(event.currentTarget.value.trim())}
       />
       <kbd aria-hidden="true">Ctrl K</kbd>
       <button
@@ -75,47 +146,8 @@ export function WorkspaceSearch({ query = "" }: { query?: string }) {
       >
         Cancel
       </button>
+      {term.length >= 2 && <SearchMatches key={term} term={term} />}
     </form>
-  );
-}
-
-export function ThemeToggle() {
-  const [pending, transition] = useTransition();
-  const [error, setError] = useState(false);
-  return (
-    <>
-      {(["dark", "light"] as const).map((theme) => {
-        const label = `Switch to ${theme} mode`;
-        const Icon = theme === "dark" ? Moon : Sun;
-        return (
-          <button
-            key={theme}
-            type="button"
-            className={`icon switch-to-${theme}`}
-            aria-label={label}
-            title={label}
-            disabled={pending}
-            onClick={() => {
-              setError(false);
-              transition(async () => {
-                try {
-                  await saveTheme(theme);
-                } catch {
-                  setError(true);
-                }
-              });
-            }}
-          >
-            {pending ? <LoaderCircle className="animate-spin" /> : <Icon />}
-          </button>
-        );
-      })}
-      {error && (
-        <span role="alert" className="theme-error">
-          Could not save theme. Try again.
-        </span>
-      )}
-    </>
   );
 }
 

@@ -195,6 +195,38 @@ input[type="checkbox"] {
   padding: 42px 18px;
   background: var(--canvas);
 }
+/* Picture1 is already translucent. Blend into the page without washing out text. */
+@media screen and (forced-colors: none) {
+  .work > main::after,
+  .access::before {
+    content: "";
+    position: fixed;
+    right: clamp(16px, 3vw, 56px);
+    bottom: clamp(16px, 4vh, 48px);
+    width: min(32vw, 38vh, 320px);
+    aspect-ratio: 464 / 548;
+    background: url("/Picture1.png") center / contain no-repeat;
+    opacity: 0.34;
+    mix-blend-mode: multiply;
+    pointer-events: none;
+    user-select: none;
+    z-index: 1;
+  }
+  .auth-layout::before {
+    right: auto;
+    left: 2vw;
+    width: min(22vw, 26vh, 200px);
+  }
+  .workspace.dark .work > main::after {
+    mix-blend-mode: screen;
+  }
+}
+@media screen and (prefers-color-scheme: dark) {
+  .workspace.system .work > main::after,
+  .access::before {
+    mix-blend-mode: screen;
+  }
+}
 .workspace-loading {
   min-height: 100svh;
   align-content: center;
@@ -594,15 +626,6 @@ aside.collapsed h3 {
   .workspace.system .switch-to-light {
     display: none;
   }
-}
-.theme-error {
-  position: absolute;
-  top: 100%;
-  right: 12px;
-  padding: 10px;
-  background: var(--panel);
-  border: 1px solid var(--edge);
-  border-radius: 8px;
 }
 .crumb {
   overflow: hidden;
@@ -1189,37 +1212,100 @@ details[open] > summary {
 .global-search {
   position: relative;
   min-width: 0;
-  flex: 0 1 360px;
+  flex: 0 1 clamp(360px, 38vw, 580px);
   display: flex;
   align-items: center;
 }
-.global-search svg {
+.global-search > svg {
   position: absolute;
-  left: 12px;
-  color: var(--sub);
+  left: 15px;
+  color: var(--action);
   pointer-events: none;
 }
 .global-search input {
-  padding: 8px 12px 8px 38px;
+  padding: 10px 14px 10px 44px;
+  background: color-mix(in srgb, var(--pale) 38%, var(--canvas));
+  border-color: color-mix(in srgb, var(--action) 10%, var(--edge));
+  border-radius: 13px;
+  text-overflow: ellipsis;
+  transition: background .15s, box-shadow .15s;
+}
+.global-search input::placeholder {
+  color: var(--sub);
+}
+.work header .global-search:focus-within input {
+  background: var(--panel);
+  border-color: var(--action);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--action) 12%, transparent);
+  outline: none;
+}
+.search-matches {
+  position: absolute;
+  inset: calc(100% + 8px) 0 auto;
+  max-height: min(440px, 60dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--panel);
+  padding: 6px;
+  box-shadow: 0 12px 36px #19163324;
+}
+.search-matches p {
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.search-matches a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 9px;
+}
+.search-matches a:is(:hover, :focus-visible) {
+  background: var(--pale);
+  text-decoration: none;
+  outline-offset: -2px;
+}
+.search-matches span {
+  display: grid;
+  min-width: 0;
+  color: var(--ink);
+}
+.search-matches strong,
+.search-matches small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-matches svg:last-child {
+  margin-left: auto;
+}
+.search-matches a:last-child {
+  justify-content: center;
   background: var(--canvas);
-  border-color: var(--edge);
-  border-radius: 10px;
 }
 .global-search kbd {
   position: absolute;
-  right: 8px;
-  font: 500 11px var(--font-sans);
-  padding: 3px 6px;
+  right: 11px;
+  font: 550 12px var(--font-sans);
+  padding: 4px 8px;
+  box-shadow: 0 1px 2px #2014390d;
   background: var(--panel);
   border: 1px solid var(--edge);
   color: var(--sub);
-  border-radius: 5px;
+  border-radius: 7px;
   pointer-events: none;
 }
 .global-search button,
 .global-search:focus-within kbd,
 .global-search input:not(:placeholder-shown) + kbd {
   display: none;
+}
+@media (min-width: 1101px) {
+  .global-search:not(:focus-within) input:placeholder-shown {
+    padding-right: 76px;
+  }
 }
 @media (max-width: 1100px) {
   .global-search kbd {
@@ -1246,6 +1332,9 @@ details[open] > summary {
   .global-search:focus-within button {
     display: block;
     padding: 10px 0;
+  }
+  .search-matches {
+    inset: 100% 0 auto -44px;
   }
   .filters label input {
     width: 16px;

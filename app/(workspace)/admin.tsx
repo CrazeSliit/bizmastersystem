@@ -5,6 +5,7 @@ import { canGrantCustomPermission, orgAccess, type Member } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { currentMember } from "@/lib/access";
 import { Form, PasswordChange } from "./controls";
+import { Profile } from "./profile";
 import { StaffRole, TemporaryPassword } from "./staff-access";
 import { canAssignRole, isOrgAdmin } from "@/lib/permissions";
 import {
@@ -36,63 +37,7 @@ export async function Admin({
   const where = { organizationId };
   const list = { take: pageSize(params), skip: skip(params) };
   const q = { contains: params.q?.slice(0, 100) || "", mode: "insensitive" as const };
-  if (base === "profile" && !section)
-    return (
-      <>
-        <Heading title="My profile">
-          <Link className="secondary" href="/profile/security">
-            Security
-          </Link>
-        </Heading>
-        <Card title={member.normalizedEmail}>
-          <p>
-            {member.assignments.map((a) => a.role.name).join(", ") || "No assigned roles"} ·{" "}
-            {organization.timezone}
-          </p>
-          <Form action="profile.save" version={member.version}>
-            <div className="grid2">
-              <Field name="name" label="Display name" required value={member.displayName} />
-              <Field label="Phone" name="phone" value={member.phone ?? ""} />
-              <Field
-                label="Locale"
-                name="locale"
-                value={member.locale}
-                required
-                options={["en-LK", "en-GB", "en-US"].map((v) => [v, v])}
-              />
-              <Field
-                key={member.preferences?.theme || "system"}
-                label="Theme"
-                name="theme"
-                required
-                value={member.preferences?.theme || "system"}
-                options={[
-                  ["system", "System"],
-                  ["light", "Light"],
-                  ["dark", "Dark"],
-                ]}
-              />
-              <Field
-                label="Date format"
-                name="dateFormat"
-                required
-                value={member.preferences?.dateFormat || "DD/MM/YYYY"}
-              />
-            </div>
-            <label className="check">
-              <input
-                type="checkbox"
-                name="emailUpdates"
-                defaultChecked={Boolean(
-                  (member.preferences?.notificationPreferences as { email?: boolean })?.email,
-                )}
-              />
-              Email updates
-            </label>
-          </Form>
-        </Card>
-      </>
-    );
+  if (base === "profile" && !section) return <Profile member={member} />;
   if (base === "profile" && section === "security") {
     const current = await currentMember();
     const sessions = await db.session.findMany({

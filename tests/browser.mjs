@@ -248,6 +248,39 @@ try {
   await toggle.click();
   await page.emulateMedia({ colorScheme: "dark" });
   await checkBrand("aside .brand img", "logo-white.png");
+  await page.goto(origin + "/profile");
+  await page.getByRole("heading", { name: "My profile" }).waitFor();
+  const previousPreferences = await db.userPreference.findMany();
+  await page.getByRole("button", {name: "Switch to light mode"}).click();
+  await page.locator(".workspace.light").waitFor();
+  await page.reload();
+  await page.getByRole("button", {name:"Light", exact:true, pressed:true}).waitFor();
+  await page.getByRole("button", {name:"Dark", exact:true}).click();
+  await page.locator(".workspace.dark").waitFor();
+  assert.deepEqual(await db.userPreference.findMany(), previousPreferences);
+  const updates = page.getByRole("switch", { name: "Email updates" });
+  const originalUpdates = await updates.isChecked();
+  await updates.click();
+  await page.getByRole("button", {name:"Save changes"}).click();
+  await page.getByText("Changes saved.").waitFor();
+  await page.goto(origin + "/profile");
+  assert.equal(await updates.isChecked(), !originalUpdates);
+  await page.locator(".workspace.dark").waitFor();
+  assert.equal((await db.userPreference.findFirstOrThrow({
+    where: {user: {normalizedEmail:email}},
+  })).theme, "system");
+  await page.getByRole("button", {name:"System", exact:true}).click();
+  await page.locator(".workspace.system").waitFor();
+  console.log("Browser-only theme switching, reload and profile save passed");
+  for (const [width, colorScheme] of [[1400,"dark"], [1400,"light"], [360,"light"]]) {
+    await page.setViewportSize({width, height:920});
+    await page.emulateMedia({colorScheme});
+    assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+    if (process.env.VISUAL_CHECK)
+      await page.screenshot({path:`.next/profile-${width}-${colorScheme}.png`,fullPage:true,animations:"disabled"});
+  }
+  await page.getByRole("link", {name:"Account security"}).click();
+  await page.waitForURL("**/profile/security");
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto(origin + "/sales/prospects/new");
   await page.setViewportSize({ width: 360, height: 780 });
@@ -296,6 +329,17 @@ try {
   await page.getByText("Lake Office Services", { exact:true }).waitFor();
   await page.goto(origin + "/followups");
   await page.getByText("Make first contact").waitFor();
+  await workspaceSearch.click();
+  await workspaceSearch.fill(prospect.number);
+  const suggestion = page.locator(`.search-matches a[href="/sales/prospects/${prospect.id}"]`);
+  await suggestion.waitFor();
+  assert((await suggestion.innerText()).includes(prospect.title));
+  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  if (process.env.VISUAL_CHECK) await page.screenshot({path:".next/search-mobile.png"});
+  await workspaceSearch.press("ArrowDown");
+  assert(await page.locator(".search-matches a:focus").count());
+  await page.keyboard.press("Escape");
+  await suggestion.waitFor({state:"hidden"});
   assert.equal(await page.locator(".stage-item .followup-call").getAttribute("href"), "tel:+12025550148");
   const prospectStep = page.locator(".stage-item:visible").filter({ hasText: prospect.number });
   await prospectStep.getByText("Dr. Test customer", { exact: true }).waitFor();

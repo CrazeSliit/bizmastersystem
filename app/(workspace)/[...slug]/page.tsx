@@ -9,7 +9,8 @@ import { requireMember } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { Bell, Plus } from "lucide-react";
 import { Navigation } from "../navigation";
-import { SignOut, ThemeToggle, WorkspaceSearch } from "../controls";
+import { SignOut, WorkspaceSearch } from "../controls";
+import { ThemeToggle, WorkspaceTheme } from "../theme";
 import { Admin } from "../admin";
 import { Records, RecordLink } from "../records";
 import { can } from "@/lib/access";
@@ -90,7 +91,7 @@ async function Workspace(props: PageProps<"/[...slug]">) {
     content = <Admin member={member} slug={slug} params={params} />;
   } else content = <Records member={member} slug={slug} params={params} />;
   return (
-    <div className={"workspace " + (member.preferences?.theme || "system")}>
+    <WorkspaceTheme>
       <Navigation member={member} path={"/" + slug.join("/")} />
       <div className="work">
         <header>
@@ -146,7 +147,7 @@ async function Workspace(props: PageProps<"/[...slug]">) {
           {content}
         </main>
       </div>
-    </div>
+    </WorkspaceTheme>
   );
 }
 export default function Page(props: PageProps<"/[...slug]">) {
