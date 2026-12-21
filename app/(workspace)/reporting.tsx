@@ -24,8 +24,11 @@ import { Print } from "./controls";
 import { PrintSheet } from "./print-sheet";
 import {
   ContactRound,
+  CalendarDays,
+  ChartNoAxesCombined,
   CircleDollarSign,
   FileText,
+  Plus,
   Wallet,
   ReceiptText,
   Target,
@@ -434,17 +437,17 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
       <Heading title={"Welcome, " + member.displayName.split(" ")[0]}>
         {personal && (
           <Link className="secondary" href="/dashboard/business-performance">
-            Business Performance
+            <ChartNoAxesCombined aria-hidden="true" /> Business Performance
           </Link>
         )}
         {personal && (
           <Link className="secondary" href="/followups/calendar">
-            View calendar
+            <CalendarDays aria-hidden="true" /> View calendar
           </Link>
         )}
         {can(member, "prospects.create") && (
           <Link href="/sales/prospects/new" className="primary">
-            New prospect
+            <Plus aria-hidden="true" /> New prospect
           </Link>
         )}
       </Heading>

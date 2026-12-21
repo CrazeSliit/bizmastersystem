@@ -11,6 +11,7 @@ import {
 } from "react";
 import {
   PanelLeft,
+  Search,
   Menu,
   X,
   LogOut,
@@ -22,6 +23,61 @@ import {
 } from "lucide-react";
 import { post } from "../(auth)/form";
 import { mutate, saveTheme } from "./mutate";
+
+export function WorkspaceSearch({ query = "" }: { query?: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function focusSearch(event: KeyboardEvent) {
+      if (
+        !(event.ctrlKey || event.metaKey) ||
+        event.altKey ||
+        event.shiftKey ||
+        event.key.toLowerCase() !== "k" ||
+        document.querySelector("dialog[open], aside.open")
+      )
+        return;
+      event.preventDefault();
+      input.current?.focus();
+      input.current?.select();
+    }
+    document.addEventListener("keydown", focusSearch);
+    return () => document.removeEventListener("keydown", focusSearch);
+  }, []);
+
+  return (
+    <form className="global-search" action="/search" role="search">
+      <Search size={17} aria-hidden="true" />
+      <input
+        key={query}
+        ref={input}
+        type="search"
+        name="q"
+        minLength={2}
+        placeholder="Search workspace"
+        aria-label="Search workspace"
+        aria-keyshortcuts="Control+k Meta+k"
+        defaultValue={query}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      <kbd aria-hidden="true">Ctrl K</kbd>
+      <button
+        type="button"
+        className="link"
+        onClick={(event) => {
+          input.current?.blur();
+          event.currentTarget.blur();
+        }}
+      >
+        Cancel
+      </button>
+    </form>
+  );
+}
 
 export function ThemeToggle() {
   const [pending, transition] = useTransition();
@@ -89,29 +145,45 @@ export function PaymentAmount({ due, advance }: { due: string; advance: boolean 
 export function Sidebar({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const sidebar = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const nav = sidebar.current;
+    if (open) nav?.querySelector<HTMLButtonElement>(".mobile")?.focus();
+    nav?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [open, children]);
+
+  function dismiss() {
+    setOpen(false);
+    trigger.current?.focus();
+  }
+
   return (
     <>
       <button
         type="button"
         aria-label="Open navigation"
+        ref={trigger}
+        aria-expanded={open}
         className="mobile icon"
         onClick={() => setOpen(true)}
       >
         <Menu />
       </button>
       {open && (
-        <button aria-label="Dismiss navigation" className="shade" onClick={() => setOpen(false)} />
+        <button aria-label="Dismiss navigation" className="shade" onClick={dismiss} />
       )}
       <aside
+        ref={sidebar}
         className={(open ? "open " : "") + (collapsed && !open ? "collapsed" : "")}
         onClick={(event) => {
           if (event.target instanceof Element && event.target.closest("a")) setOpen(false);
         }}
         onKeyDown={(event) => {
-          if (event.key === "Escape") setOpen(false);
+          if (open && event.key === "Escape") dismiss();
         }}
       >
-        <button aria-label="Close navigation" className="mobile icon" onClick={() => setOpen(false)}>
+        <button aria-label="Close navigation" className="mobile icon" onClick={dismiss}>
           <X />
         </button>
         {children}
@@ -119,6 +191,7 @@ export function Sidebar({ children }: { children: ReactNode }) {
           className="collapse-link"
           onClick={() => setCollapsed(!collapsed)}
           aria-label="Toggle navigation"
+          aria-expanded={!collapsed}
         >
           <PanelLeft />
           <span>{collapsed ? "Expand" : "Collapse"}</span>

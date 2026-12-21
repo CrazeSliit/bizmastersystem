@@ -6,7 +6,10 @@ import { SellerFilter } from "./seller-filter";
 import { SalesTeam } from "./sales-team";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { Banknote, CircleDollarSign, ClipboardList, ReceiptText } from "lucide-react";
+import {
+  Banknote, ChartNoAxesCombined, CircleDollarSign, ClipboardList,
+  FileChartColumn, Plus, ReceiptText, UsersRound,
+} from "lucide-react";
 import { can, type Member } from "@/lib/access";
 import { getDb } from "@/lib/db";
 import { dashboardSalespeople, domains, finance, resolveSalesTeam, stages } from "@/lib/sales-team";
@@ -229,21 +232,23 @@ export async function AdminDashboard({ member, params }: { member: Member; param
   return (
     <>
       <Heading title={"Welcome, " + member.displayName.split(" ")[0]}>
+        <Link className="secondary" href="/admin/users">
+          <UsersRound aria-hidden="true" /> Active staff ({activeStaff})
+        </Link>
+        <Link className="secondary" href="/reports">
+          <FileChartColumn aria-hidden="true" /> Reports
+        </Link>
         <Link
           className="secondary"
           href={"/dashboard/business-performance" + businessFilters}
         >
-          Business Performance
+          <ChartNoAxesCombined aria-hidden="true" /> Business Performance
         </Link>
         {can(member, "prospects.create") && (
           <Link className="primary" href="/sales/prospects/new">
-            New prospect
+            <Plus aria-hidden="true" /> New prospect
           </Link>
         )}
-        <Link href="/admin/users">Active staff ({activeStaff})</Link>
-        <Link className="secondary" href="/reports">
-          Reports
-        </Link>
       </Heading>
       <DashboardFilters filters={filters}>
         <SellerFilter key={ownerId || "all"} people={people} initialId={ownerId} />

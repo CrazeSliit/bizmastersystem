@@ -2,13 +2,14 @@ import { BusinessPerformance } from "../business-performance";
 import { Analytics, Dashboard } from "../reporting";
 import Link from "next/link";
 import { Suspense } from "react";
+import { Brand } from "../../brand";
 import { notFound } from "next/navigation";
 import { uuid } from "@/lib/admin";
 import { requireMember } from "@/lib/access";
 import { getDb } from "@/lib/db";
-import { Bell, Search, Plus } from "lucide-react";
+import { Bell, Plus } from "lucide-react";
 import { Navigation } from "../navigation";
-import { SignOut, ThemeToggle } from "../controls";
+import { SignOut, ThemeToggle, WorkspaceSearch } from "../controls";
 import { Admin } from "../admin";
 import { Records, RecordLink } from "../records";
 import { can } from "@/lib/access";
@@ -100,17 +101,7 @@ async function Workspace(props: PageProps<"/[...slug]">) {
               .join(" / ")
               .replaceAll("-", " ")}
           </span>
-          <form className="global-search" action="/search">
-            <Search size={16} />
-            <input
-              type="search"
-              name="q"
-              minLength={2}
-              placeholder="Search"
-              aria-label="Search workspace"
-              defaultValue={base === "search" ? params.q : ""}
-            />
-          </form>
+          <WorkspaceSearch query={base === "search" ? params.q : ""} />
           <div className="row">
             {quick.length > 0 && (
               <details className="quick">
@@ -127,17 +118,26 @@ async function Workspace(props: PageProps<"/[...slug]">) {
               </details>
             )}
             <ThemeToggle />
-            <Link className="icon" href="/notifications" aria-label={unread + " unread notifications"}>
+            <Link
+              className="icon notifications"
+              href="/notifications"
+              aria-label={unread + " unread notifications"}
+            >
               <Bell />
-              {unread || null}
+              {unread > 0 && <span>{unread > 99 ? "99+" : unread}</span>}
             </Link>
-            <Link className="avatar" title={member.displayName} href="/profile">
-              {member.displayName.slice(0, 1)}
+            <Link
+              className="avatar"
+              title={member.displayName}
+              aria-label={`Profile for ${member.displayName}`}
+              href="/profile"
+            >
+              {member.displayName.slice(0, 1).toUpperCase()}
             </Link>
             <SignOut />
           </div>
         </header>
-        <main className="stack">
+        <main className={base === "dashboard" && !section ? "stack dashboard" : "stack"}>
           {params.saved && (
             <div role="status" className="notice">
               Changes saved.
@@ -153,8 +153,10 @@ export default function Page(props: PageProps<"/[...slug]">) {
   return (
     <Suspense
       fallback={
-        <main className="empty" aria-busy="true">
-          Opening workspace…
+        <main className="access workspace-loading" aria-busy="true">
+          <Brand />
+          <div className="loading-track" aria-hidden="true" />
+          <p role="status">Opening workspace…</p>
         </main>
       }
     >

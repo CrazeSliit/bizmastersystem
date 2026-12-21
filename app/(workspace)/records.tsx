@@ -1,4 +1,5 @@
 import { CollectionProgress } from "./collection-progress";
+import { SalesRanking } from "./sales-ranking";
 import { ActivityHistory } from "./activity-history";
 import { OrderStaff, orderStaffScope, OrderSummary } from "./order-staff";
 import { targetProgress } from "@/lib/performance";
@@ -1130,6 +1131,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           </Link>
         )}
       </Heading>
+      {kind === "evaluations" && <SalesRanking member={member} params={params} />}
       <CollectionProgress member={member} kind={kind} owners={team?.ownerId} />
       {team && (
         <div className="row">
@@ -1273,8 +1275,9 @@ async function List({ member, kind, params: query, mode, seller }: View & {
         {!prospectDates && <Filter
           key={filterCreated || finance ? JSON.stringify(params) : followups?.current.key}
           params={params}
-          clearHref={followups || team ? sectionQuery : seller && params.staff ? "?staff="+encodeURIComponent(params.staff) : undefined}
+          clearHref={kind === "evaluations" && params.ranking ? "?ranking="+encodeURIComponent(params.ranking) : followups || team ? sectionQuery : seller && params.staff ? "?staff="+encodeURIComponent(params.staff) : undefined}
         >
+          {kind === "evaluations" && params.ranking && <input type="hidden" name="ranking" value={params.ranking} />}
           {team && <input type="hidden" name="owner" value={params.owner} />}
           {seller && params.staff && <input type="hidden" name="staff" value={params.staff}/>}
           {followups && <input type="hidden" name="section" value={followups.current.key} />}

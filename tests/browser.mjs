@@ -174,6 +174,17 @@ try {
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 360, height: 780 });
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  if (process.env.VISUAL_CHECK)
+    await page.screenshot({ path: ".next/sign-in-mobile.png", animations: "disabled" });
+  const passwordField = page.getByLabel("Password", { exact: true });
+  await page.getByRole("button", { name: "Show password" }).click();
+  assert.equal(await passwordField.getAttribute("type"), "text");
+  await page.getByRole("button", { name: "Hide password" }).click();
+  assert.equal(await passwordField.getAttribute("type"), "password");
+  await page.getByRole("link", { name: "Forgot password?" }).click();
+  await page.getByRole("button", { name: "Send reset link" }).waitFor();
+  await page.getByRole("link", { name: "Back to sign in" }).click();
+  await page.waitForURL("**/login");
   await page.goto(origin + "/activate-account#" + token);
   await page.locator("[name=password]").fill(password);
   await page.locator("[name=confirm]").fill(password);
@@ -213,10 +224,24 @@ try {
   await page.getByRole("button", { name: "Open navigation" }).click();
   await checkBrand("aside .brand img", "logo-purple.png");
   await page.getByRole("button", { name: "Close navigation" }).click();
+  const workspaceSearch = page.getByRole("searchbox", { name: "Search workspace" });
+  await workspaceSearch.click();
+  assert(await workspaceSearch.evaluate((field) => field.getBoundingClientRect().width > innerWidth / 2));
+  await page.getByRole("search").getByRole("button", { name: "Cancel" }).click();
+  assert(await workspaceSearch.evaluate((field) => field.getBoundingClientRect().width < innerWidth / 2));
+  const filterToggle = page.locator(".dashboard-controls summary");
+  await filterToggle.click();
+  assert(await page.locator(".dashboard-controls .monitor-filter").isHidden());
+  await filterToggle.click();
+  await page.locator(".dashboard-controls .monitor-filter").waitFor();
   if (process.env.VISUAL_CHECK) await page.screenshot({ path: ".next/mobile.png" });
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   console.log("Invitation, sign-in, MFA enrollment and mobile dashboard passed");
   await page.setViewportSize({ width: 1400, height: 920 });
+  await page.keyboard.press("Control+k");
+  assert(await workspaceSearch.evaluate((field) => document.activeElement === field));
+  await page.keyboard.press("Escape");
+  assert(await workspaceSearch.evaluate((field) => document.activeElement !== field));
   const toggle = page.getByRole("button", { name: "Toggle navigation" });
   await toggle.click();
   await checkBrand("aside .brand img", "logo-mark-white.png");
@@ -1155,6 +1180,24 @@ try {
   await db.userRoleAssignment.create({
     data:{organizationId:testUser.organizationId,userId:testUser.id,roleId:salesRole.id,scopeType:"org"},
   });
+  await page.goto(origin + "/performance/evaluations");
+  const ranking = page.getByRole("region", { name: "Sales ranking" });
+  const ranked = ranking.getByRole("listitem");
+  await ranked.first().waitFor();
+  assert.equal(await ranked.count(), 3);
+  await ranked.first().getByText("sales-one").waitFor();
+  await ranked.nth(1).getByText(secondSeller.displayName).waitFor();
+  await ranked.nth(1).getByText("LKR 75,000.00").waitFor();
+  await ranked.last().getByText("(You)").waitFor();
+  assert.equal(await ranking.getByRole("link").count(), 4);
+  await page.setViewportSize({width:360,height:780});
+  assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  if (process.env.VISUAL_CHECK) await page.screenshot({path:".next/ranking.png"});
+  await ranking.getByRole("link", { name: "This month" }).click();
+  await ranking.locator('a[aria-current]').filter({hasText:"This month"}).waitFor();
+  await ranked.filter({hasText:secondSeller.displayName}).getByText("LKR 0.00").waitFor();
+  await page.setViewportSize({width:1400,height:920});
+  console.log("Shared sales ranking, period selection and mobile layout passed");
   await page.goto(origin+"/dashboard");
   await page.locator("main h1").first().waitFor();
   await businessButton.click();

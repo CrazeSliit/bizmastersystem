@@ -2,6 +2,7 @@
 import { PeriodFields } from "./period-fields";
 import type { Params } from "./shared";
 import type { ReactNode } from "react";
+import { ChevronDown, SlidersHorizontal } from "lucide-react";
 import { displayStage, modules, recordLabel } from "@/lib/modules";
 import { followupSections } from "@/lib/followups";
 import { can, type Member } from "@/lib/access";
@@ -111,7 +112,13 @@ export function DashboardFilters({
   } = filters;
   return (
     <>
-      <div className="panel dashboard-controls">
+      <details className="panel dashboard-controls" open>
+        <summary>
+          <SlidersHorizontal size={16} aria-hidden="true" />
+          Filters
+          <small>Showing {start} to {end}</small>
+          <ChevronDown size={17} aria-hidden="true" />
+        </summary>
         <form id="reset-dashboard" action="/dashboard" hidden />
         <form
           className="row monitor-filter"
@@ -210,12 +217,12 @@ export function DashboardFilters({
           </p>
         )}
         <small>
-          Showing {start} to {end}.{showLeads && " Sales stages show leads created in this period."}
-          {showTasks && " Due dates filter open follow-ups."}
+          {showLeads && "Sales stages show leads created in this period."}
+          {showTasks && " Due dates apply to open follow-ups."}
           {personal &&
             " Status filters apply to their charts and recent records. Sales totals use the period only."}
         </small>
-      </div>
+      </details>
     </>
   );
 }

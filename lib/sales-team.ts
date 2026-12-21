@@ -31,22 +31,26 @@ export function canMonitor(member: Member) {
   );
 }
 
-export async function dashboardSalespeople(organizationId: string) {
-  return getDb().user.findMany({
-    where: {
-      organizationId,
-      assignments: {
-        some: {
-          ...currentGrant(),
-          role: {
-            isSystem: true,
-            name: "Salesperson",
-            status: "active",
-            archivedAt: null,
-          },
+export function salespersonRoster(organizationId: string): Prisma.UserWhereInput {
+  return {
+    organizationId,
+    assignments: {
+      some: {
+        ...currentGrant(),
+        role: {
+          isSystem: true,
+          name: "Salesperson",
+          status: "active",
+          archivedAt: null,
         },
       },
     },
+  };
+}
+
+export async function dashboardSalespeople(organizationId: string) {
+  return getDb().user.findMany({
+    where: salespersonRoster(organizationId),
     select: { id: true, displayName: true, normalizedEmail: true },
     orderBy: [{ displayName: "asc" }, { id: "asc" }],
   });
@@ -60,7 +64,12 @@ export async function resolveSalesTeam(member: Member, id?: string) {
   const seller = people.find((person) => person.id === id);
   if (id && id !== "all" && !seller) return null;
   const ownerId = seller?.id ?? { in: people.map((person) => person.id) };
-  return { people, seller, ownerId, label: seller?.displayName ?? "All salespeople" };
+  return {
+    people,
+    seller,
+    ownerId,
+    label: seller?.displayName ?? "All salespeople",
+  };
 }
 
 // Finance may record receipts and invoices on a salesperson's behalf.

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
-import { Eye, EyeOff, ArrowRight, LoaderCircle } from "lucide-react";
+import { Eye, EyeOff, ArrowRight, LoaderCircle, LockKeyhole, Mail } from "lucide-react";
 import QRCode from "qrcode";
 
 const labels: Record<string, string> = {
@@ -117,10 +117,10 @@ export function AccessForm({ mode, enroll }: { mode: string; enroll: boolean }) 
     );
   return (
     <>
-      <h1>{labels[mode]}</h1>
+      <h1>{login ? "Welcome back" : labels[mode]}</h1>
       <p>
         {login
-          ? "Use your work email to access your workspace."
+          ? "Sign in to your sales workspace."
           : forgot
             ? "Enter your work email to request a reset link."
             : first
@@ -137,26 +137,32 @@ export function AccessForm({ mode, enroll }: { mode: string; enroll: boolean }) 
       </p>
       <form onSubmit={submit} className="stack">
         {(login || forgot) && (
-          <label>
-            Work email
-            <input
-              name="email"
-              autoComplete="email"
-              type="email"
-              placeholder="you@company.com"
-              required
-              maxLength={254}
-            />
-          </label>
+          <div className="label">
+            <label htmlFor="work-email">Work email</label>
+            <div className="auth-field">
+              <Mail aria-hidden="true" />
+              <input
+                id="work-email"
+                name="email"
+                autoComplete="email"
+                type="email"
+                placeholder="you@company.com"
+                required
+                maxLength={254}
+              />
+            </div>
+          </div>
         )}
         {(login || change || setup) && (
-          <label>
-            <span className="between">
-              {change ? "New password" : "Password"}
+          <div className="label">
+            <div className="between">
+              <label htmlFor="password">{change ? "New password" : "Password"}</label>
               {login && <Link href="/forgot-password">Forgot password?</Link>}
-            </span>
-            <span className="password">
+            </div>
+            <div className="auth-field">
+              <LockKeyhole aria-hidden="true" />
               <input
+                id="password"
                 name="password"
                 required
                 minLength={change ? 12 : 1}
@@ -173,19 +179,23 @@ export function AccessForm({ mode, enroll }: { mode: string; enroll: boolean }) 
               >
                 {visible ? <EyeOff /> : <Eye />}
               </button>
-            </span>
-          </label>
+            </div>
+          </div>
         )}
         {change && (
-          <label>
-            Confirm password
-            <input
-              type={visible ? "text" : "password"}
-              name="confirm"
-              required
-              autoComplete="new-password"
-            />
-          </label>
+          <div className="label">
+            <label htmlFor="confirm">Confirm password</label>
+            <div className="auth-field">
+              <LockKeyhole aria-hidden="true" />
+              <input
+                id="confirm"
+                type={visible ? "text" : "password"}
+                name="confirm"
+                required
+                autoComplete="new-password"
+              />
+            </div>
+          </div>
         )}
         {factor && (
           <>
