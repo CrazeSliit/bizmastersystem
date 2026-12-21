@@ -571,6 +571,10 @@ try {
   assert.equal(await totalSalesCard.locator("strong").innerText(), "LKR 125,000.00");
   await page.goto(origin + "/dashboard");
   await page.getByRole("heading", { name: "Accounts receivable" }).waitFor();
+  const adminSalesLinks = 'a[href^="/sales/pipeline"], a[href^="/sales/activities"]';
+  const creditNoteLinks = 'a[href="/credit-notes"], a[href^="/credit-notes?"], a[href^="/credit-notes/new"]';
+  assert.equal(await page.locator(creditNoteLinks).count(), 0);
+  assert.equal(await page.locator(adminSalesLinks).count(), 0);
   const businessButton = page.getByRole("link", { name: "Business Performance", exact: true });
   assert.equal(await businessButton.getAttribute("href"), "/dashboard/business-performance");
   const sellerSearch = page.getByRole("combobox", { name: "Salesperson", exact: true });
@@ -741,6 +745,9 @@ try {
   const issued = await db.workRecord.findFirstOrThrow({
     where: { kind: "invoices", status: "issued", lines: { some: {} } },
   });
+  await page.goto(origin + "/invoices/" + issued.id);
+  await page.locator("main h1").first().waitFor();
+  assert.equal(await page.locator(creditNoteLinks).count(), 0);
   await page.goto(origin + "/invoices/" + issued.id + "/preview");
   await checkBrand(".letterhead", "Picture2.png");
   assert.equal(await page.locator("article:visible").getByText("About BIZmaster Solutions").count(), 0);
@@ -1065,6 +1072,8 @@ try {
   const activities = business.getByRole("region", { name: "Sales Activities", exact:true });
   const performance = business.getByRole("region", { name: "Sales Performance", exact:true });
   await activities.waitFor();
+  assert.equal(await page.locator(creditNoteLinks).count(), 0);
+  assert.equal(await page.locator(adminSalesLinks).count(), 0);
   await performance.waitFor();
   assert.equal(await page.getByRole("combobox", { name: "Period", exact: true }).count(), 1);
   const activityTeam = page.locator("section").filter({has:page.getByRole("heading",{name:"Activity by salesperson"})});
@@ -1140,6 +1149,38 @@ try {
   assert.equal(await teamProject.locator("td").nth(1).innerText(), secondSeller.displayName);
   assert.equal(await projectRows.count(), 1, JSON.stringify(await projectRows.allTextContents()));
   assert.equal(await salesTeam.locator("tbody tr").count(), 2);
+  // Stress the rendered tables without changing the sales fixtures or totals.
+  const rosters = [activityTeam, salesTeam].map(section => section.locator(".table-wrap"));
+  for (const roster of rosters) {
+    await roster.evaluate(el => {
+      const body = el.querySelector("tbody");
+      for (let i = 0; i < 24; i++) {
+        const row = body.rows[0].cloneNode(true);
+        row.cells[0].querySelector("a").textContent = "Salesperson" + "LongName".repeat(5) + i;
+        row.dataset.testRow = "true";
+        body.append(row);
+      }
+    });
+  }
+  for (const width of [1920, 1400, 1024, 768, 360]) {
+    await page.setViewportSize({width, height: 920});
+    for (const roster of rosters) {
+      assert(await roster.evaluate(el => {
+        el.scrollTop = el.scrollHeight;
+        const last = el.querySelector("tbody tr:last-child").getBoundingClientRect();
+        return el.clientHeight <= 330 && el.scrollTop > 0 && el.scrollWidth <= el.clientWidth
+          && last.bottom <= el.getBoundingClientRect().bottom + 1;
+      }), "Salesperson list overflow at " + width);
+    }
+  }
+  for (const roster of rosters) {
+    await roster.evaluate(el => {
+      el.querySelectorAll("[data-test-row]").forEach(row => row.remove());
+      el.scrollTop = 0;
+    });
+  }
+  await page.setViewportSize({width:1400, height:920});
+  console.log("Large activity and sales rosters passed at five widths");
   if (process.env.VISUAL_CHECK) await page.screenshot({path:".next/team-sales.png",fullPage:true});
   const teamShortcuts = activities.getByRole("navigation",{name:"Sales Activities"});
   assert.deepEqual(await teamShortcuts.getByRole("link").evaluateAll(links => links.map(a=>a.getAttribute("href"))),
@@ -1175,6 +1216,24 @@ try {
       }
     }
     const ownerLabel = "Salesperson · " + secondSeller.displayName;
+    for (const path of ["/sales/prospects", "/sales/leads", "/sales/direct-business", "/quotes", "/orders/all"]) {
+      await sellerDetails.goto(origin + path);
+      const picker = sellerDetails.getByRole("combobox", { name: "Salesperson", exact: true });
+      await picker.fill(secondSeller.displayName);
+      await sellerDetails.getByRole("option").filter({hasText:secondSeller.normalizedEmail}).click();
+      await picker.locator("xpath=ancestor::form").getByRole("button", {name:/^(Search|Apply)$/}).click();
+      const key = path === "/sales/direct-business" ? "seller" : "owner";
+      await sellerDetails.waitForURL(url => url.searchParams.get(key) === secondSeller.id);
+      await picker.waitFor();
+      if (path === "/sales/leads") assert.equal(await sellerDetails.locator(adminSalesLinks).count(), 0);
+      assert.equal(await picker.inputValue(), secondSeller.displayName);
+      if (key === "owner") await sellerDetails.getByText(ownerLabel,{exact:true}).waitFor();
+      if (path === "/quotes" || path === "/orders/all") {
+        await sellerDetails.getByText(path === "/quotes" ? /QT-SECOND/ : /SO-SECOND/).first().waitFor();
+        assert.equal(await sellerDetails.getByText(/QT-ADMIN|SO-ADMIN/).count(), 0);
+      }
+    }
+    console.log("Admin salesperson selection passed across all five sales lists");
     for (const [name, record] of [["Invoices","INV-SECOND"], ["Payments","PAY-SECOND"]]) {
       const url = await performance.getByRole("link",{name,exact:true}).getAttribute("href");
       await sellerDetails.goto(origin + url);

@@ -117,7 +117,102 @@
   overflow-wrap: anywhere;
 }
 
-/* Keep each salesperson or project together inside its half of the page. */
+.teamCount {
+  padding: 3px 9px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--accent) 75%, var(--ink));
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+}
+
+/* Keep large teams scrollable independently of the charts and project list. */
+@media screen {
+  .column :global(.table-wrap):has(> :is(.activityTable, .salesTable)) {
+    max-height: clamp(240px, 40dvh, 330px);
+    scrollbar-width: thin;
+    scroll-padding-block: 54px 6px;
+  }
+}
+
+.column :is(.activityTable, .salesTable) :is(th, td) {
+  padding: 10px 6px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: normal;
+}
+
+.column :is(.activityTable, .salesTable) th {
+  font-size: 12px;
+  z-index: 1;
+}
+
+.column :is(.activityTable, .salesTable) :is(th, td):first-child {
+  width: 20%;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.column :is(.activityTable, .salesTable) td:first-child a {
+  font-weight: 650;
+}
+
+.column .salesTable td {
+  overflow-wrap: anywhere;
+}
+
+/* In narrow columns keep the labels with their values instead of squeezing a table. */
+@container column (max-width: 679px) {
+  .column :is(.activityTable, .salesTable) {
+    display: block;
+    --metrics: 4;
+  }
+  .column .salesTable { --metrics: 3; }
+  .column :is(.activityTable, .salesTable) tbody { display: block; }
+  .column :is(.activityTable, .salesTable) thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .column :is(.activityTable, .salesTable) tr {
+    display: grid;
+    grid-template-columns: repeat(var(--metrics), minmax(0, 1fr));
+    gap: 6px 10px;
+    padding: 8px 4px;
+    border-bottom: 1px solid var(--edge);
+  }
+  .column :is(.activityTable, .salesTable) td {
+    padding: 0;
+    border: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+    font-weight: 550;
+  }
+  .column :is(.activityTable, .salesTable) td:first-child {
+    grid-column: 1 / -1;
+    width: auto;
+    font-size: 14px;
+  }
+  .column :is(.activityTable, .salesTable) td:not(:first-child)::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--sub);
+    font-size: 12px;
+    font-weight: 400;
+  }
+}
+@container column (max-width: 455px) {
+  .column .activityTable { --metrics: 3; }
+  .column .salesTable { --metrics: 2; }
+  .column .activityTable td:last-child { grid-column: span 2; }
+}
+@container column (max-width: 330px) {
+  .column .activityTable { --metrics: 2; }
+}
+
+/* Keep each project together inside its half of the page. */
 .details,
 .details tbody {
   display: block;

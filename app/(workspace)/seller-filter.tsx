@@ -10,11 +10,13 @@ export function SellerFilter({
   initialId,
   label = "Salesperson",
   allLabel = "All staff",
+  name = "seller",
 }: {
   people: Seller[];
   initialId?: string;
   label?: string;
   allLabel?: string;
+  name?: "owner" | "seller";
 }) {
   const all = { id: "", displayName: allLabel, normalizedEmail: "" };
   const id = useId();
@@ -39,7 +41,11 @@ export function SellerFilter({
   return (
     <div className="seller-filter">
       <label htmlFor={id}>{label}</label>
-      <input type="hidden" name="seller" value={current?.id ?? ""} />
+      {current?.id === "mine" ? (
+        <input type="hidden" name="mine" value="on" />
+      ) : (
+        <input type="hidden" name={name} value={current?.id ?? ""} />
+      )}
       <div className="seller-input">
         <Search size={16} aria-hidden="true" />
         <input
@@ -109,7 +115,7 @@ export function SellerFilter({
             onClick={() => choose(person)}
           >
             {person.displayName}
-            {person.id && <small>{person.normalizedEmail}</small>}
+            {person.normalizedEmail && <small>{person.normalizedEmail}</small>}
           </div>
         ))}
       </div>

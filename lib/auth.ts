@@ -68,7 +68,7 @@ function configure() {
           mfaPhoto: createAuthEndpoint({ method: "GET" }, async (ctx) => {
             const cookie = ctx.context.createAuthCookie("two_factor");
             const id = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
-            if (!id || !/^2fa-[A-Za-z0-9]{20}$/.test(id)) return null;
+            if (!id || !/^2fa-[A-Za-z0-9_-]{20}$/.test(id)) return null;
             const challenge = await ctx.context.internalAdapter.findVerificationValue(id);
             if (!challenge || challenge.expiresAt.getTime() <= Date.now()) return null;
             const identity = await db.identity.findUnique({

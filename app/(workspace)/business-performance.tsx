@@ -14,7 +14,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { can, type Member } from "@/lib/access";
-import { isSalesperson } from "@/lib/permissions";
+import { isSalesperson, showModuleLink } from "@/lib/permissions";
 import { modules, recordLabel, recordPath, displayStage } from "@/lib/modules";
 import { directSaleCounts, metrics, periods, periodReceivables } from "@/lib/metrics";
 import { getDb } from "@/lib/db";
@@ -283,7 +283,7 @@ export async function BusinessPerformance({
   const activityRows = kinds.map((kind) => ({
     label: recordLabel(kind, !admin),
     value: groups(kind).reduce((sum, g) => sum + g._count, 0),
-    href: activityPath(kind, true),
+    href: admin && kind === "activities" ? undefined : activityPath(kind, true),
   }));
 
   const leads = groups("leads");
@@ -306,7 +306,7 @@ export async function BusinessPerformance({
     value: amount.toNumber(),
     text: money(amount),
   }));
-  const finance = financeKinds.filter((kind) => can(member, kind + ".view"));
+  const finance = financeKinds.filter((kind) => showModuleLink(member, kind) && can(member, kind + ".view"));
   return (
     <>
       <Heading title="Business Performance">
@@ -375,10 +375,14 @@ export async function BusinessPerformance({
               <Activity aria-hidden="true" /> Sales Activities
             </h2>
             {admin && direct && (
-              <Card title="Activity by salesperson">
+              <Card>
+                <div className="between">
+                  <h2>Activity by salesperson</h2>
+                  <span className={styles.teamCount}>{selected.length} {selected.length === 1 ? "person" : "people"}</span>
+                </div>
                 <small>Records by current owner. Select a name to filter the charts.</small>
                 <Table
-                  className={styles.details}
+                  className={styles.activityTable}
                   columns={["Salesperson", ...activityRows.map((row) => row.label), "Direct Business"]}
                   rows={selected.map((person) => [
                     <Link key={person.id} href={sellerLink(person.id)}>{person.displayName}</Link>,
@@ -466,13 +470,17 @@ export async function BusinessPerformance({
               <ChartNoAxesCombined aria-hidden="true" /> Sales Performance
             </h2>
             {admin && sales && direct && (
-              <Card title="Sales by salesperson">
+              <Card>
+                <div className="between">
+                  <h2>Sales by salesperson</h2>
+                  <span className={styles.teamCount}>{selected.length} {selected.length === 1 ? "person" : "people"}</span>
+                </div>
                 <small>
                   Orders booked in the selected period, including tax. Received amounts
                   include advances. Select a name to see that salesperson’s results.
                 </small>
                 <Table
-                  className={styles.details}
+                  className={styles.salesTable}
                   columns={["Salesperson", "Direct Business", "Orders", "Order total", "Advances", "Received", "To collect"]}
                   rows={selected.map((person) => {
                     const sum = sales.sellers.get(person.id) ?? emptyOrderTotals();

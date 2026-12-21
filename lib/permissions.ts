@@ -5,6 +5,10 @@ export function isOrgAdmin(member: Member) {
     (a) => a.scopeType === "org" && a.role.isSystem && a.role.name === "System administrator",
   );
 }
+// Navigation only. Existing documents still participate in invoice balances and history.
+export function showModuleLink(member: Member, kind: string) {
+  return kind !== "credit-notes" || !isOrgAdmin(member);
+}
 export function isSalesperson(member: Member) {
   return (
     member.assignments.length > 0 &&

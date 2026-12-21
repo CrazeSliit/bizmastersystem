@@ -21,10 +21,10 @@ import {
   stageSuggestions,
   suggestionSize,
 } from "@/lib/followups";
-import { isOrgAdmin, isSalesperson } from "@/lib/permissions";
+import { isOrgAdmin, isSalesperson, showModuleLink } from "@/lib/permissions";
 import { UserSearch, Phone, CreditCard, Mail, MessageCircle } from "lucide-react";
 import { FollowupCategories } from "./followup-categories";
-import { canMonitor, dashboardTeam } from "./monitoring";
+import { canMonitor, dashboardSalespeople, dashboardTeam } from "./monitoring";
 import { finance as financeKinds, teamRecordFilter } from "@/lib/sales-team";
 import { leadStages } from "./dashboard-filters";
 import { ProspectPie, prospectSourceFilters } from "./prospect-sources";
@@ -669,7 +669,8 @@ async function Detail({ member, kind, row }: { member: Member; kind: string; row
         {Object.entries(modules)
           .filter(
             ([key, m]) =>
-              m.sources?.includes(kind) && m.manual !== false && can(member, key + ".create"),
+              m.sources?.includes(kind) && m.manual !== false &&
+              showModuleLink(member, key) && can(member, key + ".create"),
           )
           .map(([key, m]) => (
             <Link className="secondary" key={key} href={recordPath(key, "new") + "?source=" + row.id}>
@@ -969,6 +970,18 @@ async function List({ member, kind, params: query, mode, seller }: View & {
     ["prospects", "leads", "quotes", "orders", "renewals", "contracts", ...financeKinds].includes(kind)
     ? await dashboardTeam(member, params.owner) : null;
   if (team) Object.assign(base, teamRecordFilter(kind, team.ownerId));
+  const showOwner = !seller && ["prospects", "leads", "quotes", "orders"].includes(kind) && canMonitor(member);
+  const ownerFilter = showOwner ? (
+    <SellerFilter
+      name="owner"
+      initialId={params.owner || (params.mine ? "mine" : undefined)}
+      people={[
+        { id: "all", displayName: "All salespeople", normalizedEmail: "" },
+        { id: "mine", displayName: "Mine", normalizedEmail: "" },
+        ...(team?.people ?? await dashboardSalespeople(member.organizationId)),
+      ]}
+    />
+  ) : team ? <input type="hidden" name="owner" value={params.owner} /> : null;
   if (followups) base.ownerId = followups.ownerId;
   const sectionQuery = followups ? "?" + new URLSearchParams({
     section: followups.current.key,
@@ -1119,7 +1132,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
             Import CSV
           </Link>
         )}
-        {other && !(kind === "leads" && isSalesperson(member)) && (
+        {other && !(kind === "leads" && !mode && (isSalesperson(member) || isOrgAdmin(member))) && (
           <Link
             href={
               (mode ? recordPath(kind) : "/" + other) +
@@ -1148,7 +1161,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           action={recordPath(kind)}
         >
           {selectedSource && <input type="hidden" name="source" value={selectedSource.key} />}
-          {team && <input type="hidden" name="owner" value={params.owner} />}
+          {ownerFilter}
           <label>
             Search records
             <input name="q" type="search" placeholder="Name or number" defaultValue={params.q} />
@@ -1186,14 +1199,14 @@ async function List({ member, kind, params: query, mode, seller }: View & {
               {[25, 50, 100].map((size) => <option key={size}>{size}</option>)}
             </select>
           </label>
-          {!team && !isSalesperson(member) && (
+          {!showOwner && !team && !isSalesperson(member) && (
             <label className="check">
               <input type="checkbox" name="mine" defaultChecked={!!params.mine} /> Mine
             </label>
           )}
           <div className="row">
             <button className="primary">Apply</button>
-            <Link className="secondary" href={recordPath(kind) + sectionQuery}>Reset</Link>
+            <Link className="secondary" href={recordPath(kind)}>Reset</Link>
           </div>
           {prospectDates.error && <p role="alert" className="error">{prospectDates.error}</p>}
         </form>
@@ -1273,12 +1286,12 @@ async function List({ member, kind, params: query, mode, seller }: View & {
           </div>
         )}
         {!prospectDates && <Filter
-          key={filterCreated || finance ? JSON.stringify(params) : followups?.current.key}
+          key={showOwner || filterCreated || finance ? JSON.stringify(params) : followups?.current.key}
           params={params}
-          clearHref={kind === "evaluations" && params.ranking ? "?ranking="+encodeURIComponent(params.ranking) : followups || team ? sectionQuery : seller && params.staff ? "?staff="+encodeURIComponent(params.staff) : undefined}
+          clearHref={kind === "evaluations" && params.ranking ? "?ranking="+encodeURIComponent(params.ranking) : followups || (team && !showOwner) ? sectionQuery : seller && params.staff ? "?staff="+encodeURIComponent(params.staff) : undefined}
         >
           {kind === "evaluations" && params.ranking && <input type="hidden" name="ranking" value={params.ranking} />}
-          {team && <input type="hidden" name="owner" value={params.owner} />}
+          {ownerFilter}
           {seller && params.staff && <input type="hidden" name="staff" value={params.staff}/>}
           {followups && <input type="hidden" name="section" value={followups.current.key} />}
           {followups?.seller && <input type="hidden" name="seller" value={followups.seller} />}
@@ -1335,7 +1348,7 @@ async function List({ member, kind, params: query, mode, seller }: View & {
               defaultValue={month.toString().slice(0, 7)}
             />
           )}
-          {!seller && !team && !followups?.seller && !isSalesperson(member) && (
+          {!showOwner && !seller && !team && !followups?.seller && !isSalesperson(member) && (
             <label className="check">
               <input type="checkbox" name="mine" defaultChecked={!!params.mine} />
               Mine

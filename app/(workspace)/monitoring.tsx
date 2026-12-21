@@ -11,6 +11,7 @@ import {
   FileChartColumn, Plus, ReceiptText, UsersRound,
 } from "lucide-react";
 import { can, type Member } from "@/lib/access";
+import { showModuleLink } from "@/lib/permissions";
 import { getDb } from "@/lib/db";
 import { dashboardSalespeople, domains, finance, resolveSalesTeam, stages } from "@/lib/sales-team";
 import { businessQuery, dashboardFilters, DashboardFilters } from "./dashboard-filters";
@@ -280,7 +281,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
             rows={[...stages, "followups", "activities"].map((kind) => ({
               label: modules[kind].label,
               value: count(kind),
-              href: kind === "quotes" ? quoteList(ownerId) : recordPath(kind),
+              href: kind === "activities" ? undefined : kind === "quotes" ? quoteList(ownerId) : recordPath(kind),
             }))}
           />
         </Card>
@@ -301,7 +302,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
           />
           <div className="row">
             <Link href="/collections">Collections</Link>
-            {finance.map((k) => (
+            {finance.filter((k) => showModuleLink(member, k)).map((k) => (
               <Link key={k} href={recordPath(k)}>
                 {modules[k].label}
               </Link>
@@ -399,7 +400,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
                 + (status === "won" ? directSales.total : 0),
             }))}
           />
-          <Link href="/sales/pipeline">View sales stages</Link>
+          <Link href="/sales/leads">View leads</Link>
         </Card>
         <Card title="Commissions created in this period">
           <div className="row">

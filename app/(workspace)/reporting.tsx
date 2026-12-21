@@ -16,7 +16,7 @@ import { displayStage, modules, recordPath } from "@/lib/modules";
 import { scope, visible } from "@/lib/records";
 import { allowed, report, reports, sumColumn } from "@/lib/reports";
 import { can, orgAccess, type Member } from "@/lib/access";
-import { isSalesperson } from "@/lib/permissions";
+import { isOrgAdmin, isSalesperson } from "@/lib/permissions";
 import { InputError } from "@/lib/admin";
 import { Card, Table, Heading, Badge, Pager, skip, pageSize, date, type Params } from "./shared";
 import { RecordLink } from "./records";
@@ -494,7 +494,7 @@ export async function Dashboard({ member, params }: { member: Member; params: Pa
       </div>
       <div className="grid2 dashboard-work">
         {tasks && <TaskPanel data={tasks} params={params} />}
-        {!personal && can(member, "leads.view") && (
+        {!personal && !isOrgAdmin(member) && can(member, "leads.view") && (
           <Card title="Sales Stages">
             {!pipeline.length && <p>No leads in these stages.</p>}
             <div className="bars">
