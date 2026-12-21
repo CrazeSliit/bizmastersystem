@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Avatar, staffPhotos } from "./avatar";
 import { UsersRound } from "lucide-react";
 import { businessQuery, type dashboardFilters } from "./dashboard-filters";
 import type { Params } from "./shared";
@@ -13,15 +14,18 @@ export function teamDashboardHref(filters: Filters, id?: string, params?: Params
   return "/dashboard/business-performance?" + query;
 }
 
-export function SalesTeam({
+export async function SalesTeam({
+  organizationId,
   people,
   filters,
   params,
 }: {
+  organizationId: string;
   people: { id: string; displayName: string; normalizedEmail: string }[];
   filters: Filters;
   params?: Params;
 }) {
+  const photos = await staffPhotos(organizationId, people);
   const names = new Set<string>();
   const duplicates = new Set<string>();
   for (const person of people) {
@@ -46,7 +50,7 @@ export function SalesTeam({
             prefetch={false}
             aria-current={params?.seller === person.id ? "page" : undefined}
           >
-            <span aria-hidden="true">{person.displayName.trim().slice(0, 1).toUpperCase()}</span>
+            <span aria-hidden="true"><Avatar name={person.displayName} photo={photos.get(person.id)} /></span>
             {person.displayName}
             {duplicates.has(person.displayName) && " · " + person.normalizedEmail}
           </Link>

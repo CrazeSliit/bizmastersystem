@@ -3,6 +3,7 @@ import { Analytics, Dashboard } from "../reporting";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Brand } from "../../brand";
+import { Avatar } from "../avatar";
 import { notFound } from "next/navigation";
 import { uuid } from "@/lib/admin";
 import { requireMember } from "@/lib/access";
@@ -133,7 +134,7 @@ async function Workspace(props: PageProps<"/[...slug]">) {
               aria-label={`Profile for ${member.displayName}`}
               href="/profile"
             >
-              {member.displayName.slice(0, 1).toUpperCase()}
+              <Avatar name={member.displayName} photo={member.profileImage} />
             </Link>
             <SignOut />
           </div>

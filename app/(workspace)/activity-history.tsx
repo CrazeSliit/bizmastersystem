@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Avatar, staffPhotos } from "./avatar";
 import { ArrowLeft, ArrowRight, History } from "lucide-react";
 import { can, orgAccess, type Member } from "@/lib/access";
 import { getDb } from "@/lib/db";
@@ -176,6 +177,7 @@ export async function ActivityHistory({
       db.recordEvent.groupBy({ by: ["actorId"], where, _count: true }),
     ]);
     const counts = new Map(groups.map((g) => [g.actorId, g._count]));
+    const photos = await staffPhotos(organizationId, people);
     const staff = people
       .map((person) => ({ ...person, count: counts.get(person.id) ?? 0 }))
       .sort((a, b) => b.count - a.count);
@@ -190,7 +192,7 @@ export async function ActivityHistory({
               {staff.map((person) => (
                 <Link key={person.id} href={root + "/staff/" + person.id + suffix} prefetch={false}>
                   <span aria-hidden="true">
-                    {person.displayName.trim().slice(0, 1).toUpperCase()}
+                    <Avatar name={person.displayName} photo={photos.get(person.id)} />
                   </span>
                   <div>
                     <strong>{person.displayName}</strong>

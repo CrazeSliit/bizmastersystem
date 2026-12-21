@@ -363,7 +363,7 @@ export async function BusinessPerformance({
         {range.error && <p role="alert" className="error">{range.error}</p>}
       </form>
 
-      {team && <SalesTeam people={people} filters={filters} params={params} />}
+      {team && <SalesTeam organizationId={organizationId} people={people} filters={filters} params={params} />}
       <div className={styles.board} role="region" aria-label="Business Performance">
         <nav className={styles.jumps} aria-label="Jump to section">
           <a href="#sales-activities"><Activity aria-hidden="true" />Sales Activities</a>

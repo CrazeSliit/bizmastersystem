@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import type { Member } from "@/lib/access";
 import { ThemePicker } from "./theme";
+import { Avatar } from "./avatar";
+import { PhotoControls } from "./photo-controls";
 import { Form } from "./controls";
 import { Field, Heading } from "./shared";
 import styles from "./profile.module.css";
@@ -17,13 +19,6 @@ import styles from "./profile.module.css";
 export function Profile({ member }: { member: Member }) {
   const { organization, preferences } = member;
   const roles = [...new Set(member.assignments.map(({ role }) => role.name))];
-  const initials = member.displayName
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((word) => Array.from(word)[0])
-    .join("")
-    .toUpperCase();
   const notifications = preferences?.notificationPreferences as { email?: boolean } | null;
 
   return (
@@ -33,10 +28,11 @@ export function Profile({ member }: { member: Member }) {
         <section className={styles.identity}>
           <div className={styles.cover} />
           <div className={styles.initials} aria-hidden="true">
-            {initials}
+            <Avatar name={member.displayName} photo={member.profileImage} large />
           </div>
           <h2>{member.displayName}</h2>
           <p>{member.normalizedEmail}</p>
+          <PhotoControls hasPhoto={!!member.profileImage} />
           <div className={styles.roles}>
             {roles.length
               ? roles.map((role) => <span key={role}>{role}</span>)

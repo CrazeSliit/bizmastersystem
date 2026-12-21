@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Avatar, staffPhotos } from "./avatar";
 import { Trophy } from "lucide-react";
 import { orgAccess, type Member } from "@/lib/access";
 import { getDb } from "@/lib/db";
@@ -43,6 +44,7 @@ export async function SalesRanking({ member, params }: { member: Member; params:
     },
     _sum: { amount: true },
   });
+  const photos = await staffPhotos(organizationId, people);
   const totals = new Map(
     sales.map((row) => [row.ownerId, new Amount(String(row._sum.amount ?? 0))]),
   );
@@ -85,6 +87,9 @@ export async function SalesRanking({ member, params }: { member: Member; params:
             <li key={id} value={rank} data-self={id === member.id}>
               <span className={styles.rank} data-first={rank === 1 && total.gt(0)}>
                 #{rank}
+              </span>
+              <span className={styles.photo} aria-hidden="true">
+                <Avatar name={displayName} photo={photos.get(id)} />
               </span>
               <span>
                 {displayName}

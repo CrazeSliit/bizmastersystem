@@ -272,6 +272,21 @@ try {
   await page.getByRole("button", {name:"System", exact:true}).click();
   await page.locator(".workspace.system").waitFor();
   console.log("Browser-only theme switching, reload and profile save passed");
+  const photoInput = page.getByLabel("Profile photo", {exact:true});
+  const headerPhoto = page.locator("header .avatar img");
+  await photoInput.setInputFiles("public/logo-square.jpg");
+  await headerPhoto.waitFor();
+  const photoSrc = await headerPhoto.getAttribute("src");
+  assert(photoSrc.startsWith("data:image/webp;base64,"));
+  assert.equal(await page.locator("main img.staff-photo").getAttribute("src"), photoSrc);
+  await page.reload();
+  await headerPhoto.waitFor();
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", {name:"Remove",exact:true}).click();
+  await headerPhoto.waitFor({state:"hidden"});
+  await photoInput.setInputFiles("public/logo-square.jpg");
+  await headerPhoto.waitFor();
+  console.log("Photo upload, reload, removal and header avatar passed");
   for (const [width, colorScheme] of [[1400,"dark"], [1400,"light"], [360,"light"]]) {
     await page.setViewportSize({width, height:920});
     await page.emulateMedia({colorScheme});
@@ -1233,6 +1248,7 @@ try {
   await ranked.nth(1).getByText(secondSeller.displayName).waitFor();
   await ranked.nth(1).getByText("LKR 75,000.00").waitFor();
   await ranked.last().getByText("(You)").waitFor();
+  assert.equal(await ranked.last().locator("img.staff-photo").getAttribute("src"), photoSrc);
   assert.equal(await ranking.getByRole("link").count(), 4);
   await page.setViewportSize({width:360,height:780});
   assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));

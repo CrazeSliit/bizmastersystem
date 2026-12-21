@@ -20,7 +20,7 @@
 }
 .list li {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) auto;
+  grid-template-columns: 44px 36px minmax(0, 1fr) auto;
   align-items: center;
   gap: 7px 12px;
   padding: 14px 12px;
@@ -29,8 +29,19 @@
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
-.rank {
+.photo {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--pale);
+  color: var(--action);
+}
+.photo, .rank {
   grid-row: span 2;
+}
+.rank {
   text-align: center;
   padding: 6px 0;
   background: var(--canvas);
@@ -41,7 +52,7 @@
   background: #ffedbb;
 }
 .track {
-  grid-column: 2 / -1;
+  grid-column: 3 / -1;
   background: var(--edge);
   border-radius: 4px;
 }
@@ -56,11 +67,11 @@
     font-size: 12px;
   }
   .list li {
-    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-columns: 40px 36px minmax(0, 1fr);
     padding: 10px 6px;
     gap: 4px 10px;
   }
-  .rank {
+  .photo, .rank {
     grid-row: span 3;
   }
 }

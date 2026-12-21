@@ -44,6 +44,22 @@
   font-size: 21px;
   padding-inline: 16px;
 }
+.photoControls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 12px 16px;
+  font-size: 13px;
+}
+.photoControls button:first-of-type {
+  padding: 7px 12px;
+}
+.photoControls small {
+  flex-basis: 100%;
+  font-size: 12px;
+}
 .identity p {
   padding: 2px 16px 14px;
 }

@@ -255,7 +255,7 @@ export async function AdminDashboard({ member, params }: { member: Member; param
         {kind && <input type="hidden" name="activity" value={kind} />}
         {query && <input type="hidden" name="search" value={query} />}
       </DashboardFilters>
-      <SalesTeam people={people} filters={filters} />
+      <SalesTeam organizationId={organizationId} people={people} filters={filters} />
       <div className="stats dashboard-stats">
         <DirectBusinessCard member={member} range={filters.range} ownerId={ownerId} total={direct.total} />
         {cards.map(({ label, value, icon: Icon, note }) => (

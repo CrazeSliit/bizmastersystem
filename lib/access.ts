@@ -12,7 +12,7 @@ export async function currentMember() {
   const member = await activeMember(getDb(), session.user.id);
   if (!member) return null;
   return {
-    member,
+    member: { ...member, profileImage: session.user.image },
     session,
     needsMfa:
       !session.user.twoFactorEnabled &&

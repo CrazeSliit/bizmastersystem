@@ -634,6 +634,12 @@ aside.collapsed h3 {
   font-weight: 600;
   text-transform: capitalize;
 }
+.staff-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
 .avatar {
   display: grid;
   place-items: center;

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Avatar, staffPhotos } from "./avatar";
 import { ArrowRight } from "lucide-react";
 import { type Member } from "@/lib/access";
 import { getDb } from "@/lib/db";
@@ -72,6 +73,7 @@ export async function OrderStaff({ member, params }: { member: Member; params: P
     }),
     orderTotals(db, member.organizationId, { ...scope(member, "orders"), owner: searchWhere }),
   ]);
+  const photos = await staffPhotos(member.organizationId, people);
   const staff = people
     .map((p) => ({ ...p, ...(totals.sellers.get(p.id) ?? emptyOrderTotals()) }))
     .sort((a, b) => b.count - a.count);
@@ -115,7 +117,7 @@ export async function OrderStaff({ member, params }: { member: Member; params: P
                 }
                 prefetch={false}
               >
-                <span aria-hidden="true">{p.displayName.trim().slice(0, 1).toUpperCase()}</span>
+                <span aria-hidden="true"><Avatar name={p.displayName} photo={photos.get(p.id)} /></span>
                 <div>
                   <strong>{p.displayName}</strong>
                   <small>{p.normalizedEmail}</small>
