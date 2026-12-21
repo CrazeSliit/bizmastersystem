@@ -287,6 +287,22 @@ try {
   await photoInput.setInputFiles("public/logo-square.jpg");
   await headerPhoto.waitFor();
   console.log("Photo upload, reload, removal and header avatar passed");
+  const challengePage = await browser.newPage();
+  challengePage.setDefaultTimeout(6000);
+  await challengePage.goto(origin + "/mfa");
+  await challengePage.locator("[name=code]").waitFor();
+  assert.equal(await challengePage.locator(".mfa-photo").count(), 0);
+  await challengePage.goto(origin + "/login");
+  await challengePage.locator("[name=email]").fill(email);
+  await challengePage.locator("[name=password]").fill(password);
+  await challengePage.getByRole("button", {name:"Sign in"}).click();
+  await challengePage.waitForURL("**/mfa");
+  await challengePage.locator(".mfa-photo").waitFor();
+  assert.equal(await challengePage.locator(".mfa-photo").getAttribute("src"), photoSrc);
+  assert.equal((await challengePage.request.get(origin + "/api/v1/me")).status(), 401);
+  if (process.env.VISUAL_CHECK) await challengePage.screenshot({path:".next/mfa-photo.png"});
+  await challengePage.close();
+  console.log("MFA photo after password sign-in passed");
   for (const [width, colorScheme] of [[1400,"dark"], [1400,"light"], [360,"light"]]) {
     await page.setViewportSize({width, height:920});
     await page.emulateMedia({colorScheme});
